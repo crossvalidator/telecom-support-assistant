@@ -142,7 +142,10 @@ async def get_turn(request: Request, turn_id: str) -> dict:
 
 @app.post("/turns/{turn_id}/cancel", status_code=202)
 async def cancel_turn(request: Request, turn_id: str) -> dict:
-    """Ask a turn to stop. It stops before its next model call and ends as ``cancelled``."""
+    """Interrupt a turn. It stops within a moment, also in the middle of a reply, and ends as ``cancelled``.
+
+    What the turn had done so far is kept: the next message continues from it.
+    """
     with logs.bind(turn_id=turn_id):
         turn = await control(request).cancel_turn(turn_id)
         log.info("cancel requested")

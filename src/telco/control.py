@@ -17,7 +17,7 @@ from . import conversations, db, jobs, telecom
 from .config import Settings
 from .ids import child_id, new_id
 from .payments import states
-from .runtime import CANCEL, PAYMENTS_QUEUE, SERIALIZER, TURNS_QUEUE
+from .runtime import PAYMENTS_QUEUE, SERIALIZER, TURNS_QUEUE
 
 
 class Refused(Exception):
@@ -105,14 +105,16 @@ class Control:
         return conversations.public_turn(turn), created
 
     async def cancel_turn(self, turn_id: str) -> dict[str, Any]:
-        """Ask a turn to stop. The one way to cancel: a signal the turn reads before its next model call."""
-        turn = await asyncio.to_thread(conversations.turn, turn_id)
+        """Ask a turn to stop. The one way to cancel: a timestamp on the turn's row.
+
+        The running turn reads it before each model call and several times a
+        second while a reply is streaming. Asking twice changes nothing.
+        """
+        turn = await asyncio.to_thread(conversations.request_cancel, turn_id)
         if turn is None:
             raise Refused(404, "not_found")
         if turn["status"] in conversations.ENDED:
             raise Refused(409, "already_ended", status=turn["status"])
-        # The same key every time, so asking twice sends one signal.
-        await self.dbos.send_async(turn_id, {"v": jobs.VERSION}, CANCEL, idempotency_key=child_id(turn_id, "cancel"))
         return conversations.public_turn(turn)
 
     # ---------------------------------------------------------------- payments

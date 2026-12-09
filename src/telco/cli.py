@@ -7,6 +7,10 @@
     show payment ID               a payment request and every change of its state
     fault ENDPOINT key=value...   make the mock payment provider misbehave; `fault clear` undoes it
 
+While the assistant is working, Ctrl+C interrupts it: the turn stops, what it
+had written stays in the conversation, and you can type again. Ctrl+C at the
+prompt leaves.
+
 Everything shown comes from the event stream. A payment request is drawn from
 the event the payment workflow published, not from the model's words, and the
 approve / decline answer goes to the API, never through the model.
@@ -17,7 +21,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import re
+import signal
 import sys
 import uuid
 from typing import Any, AsyncIterator, Callable
@@ -151,7 +157,9 @@ class Session:
             if data["status"] == "completed" and not self.streamed and data.get("reply"):
                 self.speak(data["reply"])
             self.line()
-            if data["status"] != "completed":
+            if data["status"] == "cancelled":
+                dim("(interrupted; what was written so far is kept)")
+            elif data["status"] != "completed":
                 console.print(f"[red]The assistant could not finish ({data['status']}: {data['reason']}). Please try again.[/red]")
             for reference in data.get("references", []):
                 dim(f"  source: {' > '.join(reference['heading_path'])}, lines {reference['lines'][0]}-{reference['lines'][1]}\n          {reference['url']}")
@@ -173,7 +181,25 @@ class Session:
             console.print(f"[red]Not accepted: {posted.text}[/red]")
             return []
         turn_id = posted.json()["turn_id"]
-        return await self.follow(lambda e: e["type"] == "turn_end" and e["workflow_id"] == turn_id)
+        return await self.interruptible(turn_id, self.follow(lambda e: e["type"] == "turn_end" and e["workflow_id"] == turn_id))
+
+    async def interruptible(self, turn_id: str, showing: Any) -> list[dict[str, Any]]:
+        """Show a turn, and on Ctrl+C ask the API to stop it. The turn's own ``turn_end`` then ends the showing."""
+        loop = asyncio.get_running_loop()
+        pressed = asyncio.Event()
+        loop.add_signal_handler(signal.SIGINT, pressed.set)
+        shown, waiting = asyncio.ensure_future(showing), asyncio.ensure_future(pressed.wait())
+        try:
+            await asyncio.wait({shown, waiting}, return_when=asyncio.FIRST_COMPLETED)
+            if not shown.done():
+                self.line()
+                dim("(interrupting)")
+                loop.remove_signal_handler(signal.SIGINT)  # a second Ctrl+C leaves
+                await self.api.post(f"/turns/{turn_id}/cancel")
+            return await shown
+        finally:
+            waiting.cancel()
+            loop.remove_signal_handler(signal.SIGINT)
 
     async def open_request(self) -> dict[str, Any] | None:
         """The payment request waiting on this customer, with the methods they may pay with."""
@@ -235,7 +261,7 @@ async def new_session(api: httpx.AsyncClient, conversation_id: str | None = None
 
 async def chat(api: httpx.AsyncClient, conversation_id: str | None) -> None:
     session = await new_session(api, conversation_id)
-    dim("Type a message. /pay answers a waiting payment request, /quit leaves (the conversation is kept).")
+    dim("Type a message. Ctrl+C interrupts the assistant. /pay answers a waiting payment request, /quit leaves (the conversation is kept).")
     request = await session.open_request()
     if request:
         dim("A payment request is waiting for your answer.")
@@ -344,4 +370,9 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        # Ctrl+C at the prompt. A thread is still waiting on the keyboard, so leave without waiting for it.
+        sys.stdout.flush()
+        os._exit(130)

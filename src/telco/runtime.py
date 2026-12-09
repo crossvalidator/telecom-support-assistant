@@ -15,8 +15,6 @@ from .config import Settings
 PAYMENTS_QUEUE = "payments"
 # Agent turns. Partitioned by conversation with a limit of one, so a conversation runs one turn at a time.
 TURNS_QUEUE = "turns"
-# Topic of the control signal that asks a running turn to stop.
-CANCEL = "cancel"
 
 
 def _plain(value: Any) -> bool:

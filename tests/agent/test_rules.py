@@ -4,7 +4,7 @@ from telco import db
 from telco.agent.tools import TRANSFER_MESSAGE
 from tests.payments.helpers import bill_status
 
-from .helpers import MANUAL_URL, Chat, payment_requests, shown_text, tool_calls, types
+from .helpers import MANUAL_URL, Chat, payment_requests, saved_messages, shown_text, tool_calls, types
 
 
 def conversation_row(chat: Chat) -> dict:
@@ -127,6 +127,8 @@ async def test_a_turn_that_never_finishes_is_stopped_at_its_limit(api):
     assert (turn["status"], turn["reply"]) == ("stopped", None)
     assert turn["reason"] in ("max_tool_calls", "max_model_calls")
     assert turn["usage"]["tool_calls"] <= 12
-    # A stopped turn leaves nothing half-finished in the model's history, and the conversation still works.
+    # What the stopped turn did stays in the model's history, with a note saying why there was no reply.
+    kept = saved_messages(turn["turn_id"])
+    assert "get_plans" in kept and "stopped before a reply because it reached a limit" in kept
     after = await chat.say("hello")
     assert after["status"] == "completed"

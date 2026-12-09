@@ -124,6 +124,8 @@ ALTER TABLE support.turns ADD COLUMN IF NOT EXISTS model text;
 ALTER TABLE support.turns ADD COLUMN IF NOT EXISTS usage jsonb;
 -- The sections the reply links to: chunk ID, heading, URL, lines.
 ALTER TABLE support.turns ADD COLUMN IF NOT EXISTS reply_references jsonb;
+-- Set when the customer asks the turn to stop. The running turn reads it; it is the cancel signal.
+ALTER TABLE support.turns ADD COLUMN IF NOT EXISTS cancel_requested_at timestamptz;
 
 -- The model's view of the conversation: the messages each finished turn added.
 CREATE TABLE IF NOT EXISTS support.messages (

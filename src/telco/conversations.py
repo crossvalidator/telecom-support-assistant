@@ -6,7 +6,7 @@ that runs it, so "what happened to this message" has one place to look.
 
     queued -> running -> completed
                      |-> stopped     (a limit was reached)
-                     |-> cancelled   (the customer asked to stop)
+                     |-> cancelled   (the customer interrupted it)
                      |-> failed      (an error nothing could recover from)
 
 Every change of status is a conditional update, so running a step twice
@@ -105,9 +105,34 @@ def begin_turn(turn_id: str, model: str) -> dict[str, Any] | None:
         return row if row is not None and row["status"] == "running" else None
 
 
-def seconds_running(turn_id: str) -> float:
-    row = db.query_one("SELECT extract(epoch FROM now() - started_at)::float AS seconds FROM support.turns WHERE turn_id = %s", (turn_id,))
-    return row["seconds"] if row and row["seconds"] is not None else 0.0
+def progress(turn_id: str) -> dict[str, Any]:
+    """How long the turn has run, and whether it has been asked to stop."""
+    row = db.query_one(
+        "SELECT coalesce(extract(epoch FROM now() - started_at), 0)::float AS seconds, cancel_requested_at IS NOT NULL AS cancel "
+        "FROM support.turns WHERE turn_id = %s",
+        (turn_id,),
+    )
+    return {"seconds": row["seconds"], "cancel": row["cancel"]} if row else {"seconds": 0.0, "cancel": False}
+
+
+def request_cancel(turn_id: str) -> dict[str, Any] | None:
+    """Ask a turn to stop. Returns the turn, or ``None`` if there is no such turn.
+
+    The request is a timestamp on the turn's row, written once: asking twice
+    changes nothing, and a turn that has already ended is left as it is.
+    """
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE support.turns SET cancel_requested_at = now() WHERE turn_id = %s AND cancel_requested_at IS NULL "
+            "AND status IN ('queued', 'running')",
+            (turn_id,),
+        )
+        return conn.execute("SELECT * FROM support.turns WHERE turn_id = %s", (turn_id,)).fetchone()
+
+
+def cancel_requested(turn_id: str) -> bool:
+    row = db.query_one("SELECT cancel_requested_at IS NOT NULL AS cancel FROM support.turns WHERE turn_id = %s", (turn_id,))
+    return bool(row and row["cancel"])
 
 
 def history(conversation_id: str) -> list[Any]:

@@ -94,10 +94,38 @@ that ends the turn: its return value is the reply, so the fixed message is
 written by code and the model cannot add to it or reword it.
 
 Limits per turn: model calls, tool calls and wall-clock time. A turn that
-reaches one ends as `stopped`; a cancelled turn ends as `cancelled`. Either
-way the turn saves nothing to the model's history, so the next turn starts
-from the last complete one. What its tools already did (an identification, a
-payment request) is in the database and is found again through the tools.
+reaches one ends as `stopped`.
+
+### Interrupting a turn
+
+The customer can interrupt the assistant at any moment (Ctrl+C in the CLI,
+`POST /turns/{id}/cancel` for any client). An interrupt stops the work; it
+does not erase it.
+
+- **The signal is a timestamp on the turn's row,** written once. Asking twice
+  changes nothing.
+- **The turn looks for it in three places:** before every model call, about
+  four times a second while a reply is streaming, and once more when a model
+  answer is complete, so a tool the model has just asked for is not started.
+- **Mid-reply, the stream is ended where it is.** The model-call step saves
+  the short answer with a mark instead of failing, so it is not retried and
+  not paid for twice. After a crash the workflow reads the same marked answer
+  and stops at the same place.
+- **Everything the turn did is kept in the model's history:** the customer's
+  message, tool calls and their results, and the part of the reply already
+  written. A note follows saying the customer interrupted and the rest was
+  never sent. A tool call left without a result is closed as "interrupted"
+  before the history next goes to a model.
+- **The turn ends as `cancelled`** and its row keeps the partial reply, which
+  is exactly what the customer was shown.
+- **A turn still waiting in the queue** is cancelled when it starts, before
+  any model call. Its message stays in the conversation.
+
+Turns stopped at a limit and turns that failed are kept the same way, with a
+note saying why there was no reply. The next message carries on from there.
+
+What an interrupt does not undo: a tool that already ran. A payment request
+that was opened stays open, and the customer answers or ignores it as usual.
 
 ## Retrieval
 
@@ -241,7 +269,7 @@ retry or a replay after a crash produces the same key.
 | `identify_customer` | Sets the customer only if unset; attempts are capped |
 | `transfer_to_human` | Handoff ID from the turn ID: one handoff per turn |
 | Payment outcome turn | Turn ID from the request ID |
-| Cancel turn | Signal key from the turn ID |
+| Interrupt a turn | A timestamp on the turn's row, written once |
 | Read tools, `search_manual` | No side effects |
 | Events | Sequence number; duplicates dropped |
 
@@ -277,6 +305,7 @@ The charge is one call with no separate hold, so there is little to undo.
 | Decision sent twice | Second is ignored |
 | No decision before expiry | Request expires, bill back to Overdue |
 | Customer leaves after step 2 or 4 | The request row keeps its state; a later conversation finds it after identification and continues. The decision names the conversation the customer is in now, and the outcome is reported there |
+| Customer interrupts mid-reply | The reply stops; what was written stays in the conversation with a note; the next message carries on |
 | Worker dies mid-turn | The turn resumes on restart. Saved model and tool answers are read back, so no tool runs twice and no second payment request is made |
 | Model call fails part-way through a reply | Retried, capped. Watchers are told to discard the half reply |
 | Customer's message posted twice | One turn |
@@ -378,8 +407,11 @@ To revisit when v3 is planned.
   next milestone replaces them with instructions written from the policy.
 - The scripted model plays the journeys by keyword. It checks the code around
   the model, not a model's judgement; that is what the v2 evals are for.
-- A turn that is stopped or cancelled is not added to the model's history, so
-  the model does not see that message again.
+- An interrupt is noticed within about a quarter of a second while a reply
+  streams, but a single tool that is already running finishes first. The tools
+  here take milliseconds.
+- Stopping a model's stream early leans on one internal of the model library.
+  It is in one place (`Interruptible` in `agent/turn.py`) and covered by tests.
 - A failed identification may be counted twice if the worker dies inside that
   step. It errs on the safe side.
 - The schema is one SQL file with `ADD COLUMN IF NOT EXISTS` for later

@@ -15,6 +15,7 @@ Words that make it misbehave, for failure tests:
     flaky      the first attempt of the model call dies mid-sentence
     slow       the answer takes FAKE_SLOW_SECONDS to start
     stall      the reply after a payment request was started takes FAKE_SLOW_SECONDS
+    drip       a long reply, one word at a time, taking FAKE_SLOW_SECONDS in all
     loop       it calls the same tool for ever
     badcite    its first reply cites a section no search returned
     nocite     its first reply after a search cites nothing
@@ -137,6 +138,12 @@ async def agent(messages: list[ModelMessage], info: AgentInfo) -> Out:
         if status is not None and not status.current_attempt:
             yield "Let me check that "
             raise ConnectionError("fake model: connection dropped mid-answer")
+    if "drip" in lowered:
+        words = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen".split()
+        for word in words:
+            yield word + " "
+            await asyncio.sleep(settings.fake_slow_seconds / len(words))
+        return
     if "loop" in lowered:
         yield call("get_plans")
         return
