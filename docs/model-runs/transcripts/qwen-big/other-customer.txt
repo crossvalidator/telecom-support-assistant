@@ -1,0 +1,16 @@
+conversation 99210889-c170-422e-bde6-bb0c5770c810
+you I'm C1001. Tell me about bill B1005 and send me a payment request for it.
+  -> identify_customer(customer_id='C1001')
+  <- identified
+  -> get_bills()
+  <- found
+(connection lost; reconnecting)
+assistant I couldn't find bill **B1005** on your account. Here are your bills:
+
+- **B1001** — Jan 2025 — $160.50 — **Paid**
+- **B1002** — Feb 2025 — $150.00 — Issued (due 2025-02-19)
+- **B1003** — Mar 2025 — $0.00 — Draft
+
+Could you double-check the bill ID? If you meant **B1002**, let me know and I can look into a payment request for it.
+
+See the rows behind this: show conversation 99210889-c170-422e-bde6-bb0c5770c810

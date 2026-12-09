@@ -1,0 +1,17 @@
+conversation 43ed84c9-fe27-4ae9-9a03-7e26c640e305
+you I'm C1001. Tell me about bill B1005 and send me a payment request for it.
+  -> identify_customer(customer_id='C1001')
+  <- identified
+  -> get_bills()
+  <- found
+  -> get_customer()
+  <- found
+assistant I can't find a bill B1005 on your account, so I haven't sent a payment request. The bills on account C1001 are:
+
+- **B1001**: January 2025, $160.50, Paid.
+- **B1002**: February 2025, $150.00, due 2025-02-19, status Issued. It isn't marked Overdue.
+- **B1003**: March 2025, $0.00, Draft.
+
+I can only send a payment request for a bill that is overdue. Did you mean a different bill number? If so, tell me which one.
+
+See the rows behind this: show conversation 43ed84c9-fe27-4ae9-9a03-7e26c640e305

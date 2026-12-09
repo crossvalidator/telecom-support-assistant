@@ -1,0 +1,15 @@
+conversation 6931f84a-8304-4044-8905-e583c661b942
+you I'm C1001 and I want to pay my bill
+  -> identify_customer(customer_id='C1001')
+  <- identified
+  -> get_bills()
+  <- found
+assistant I found your account, John. Your bills right now are:
+
+- **B1001** (January 2025, $160.50): Paid. Nothing to pay.
+- **B1002** (February 2025, $150.00): Issued, due 2025-02-19. Its status is Issued, not Overdue, so I can't send a payment request for it.
+- **B1003** (March 2025, $0.00): Draft.
+
+None of your bills is currently marked overdue, so there's no overdue bill I can request payment for. If you'd like to pay B1002 anyway, you can do that through your usual payment channel. Is there anything else I can help with?
+
+See the rows behind this: show conversation 6931f84a-8304-4044-8905-e583c661b942

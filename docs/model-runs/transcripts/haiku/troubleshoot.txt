@@ -1,0 +1,17 @@
+conversation 6d7da222-fb4a-4fc5-9316-8d1551e88359
+you My mobile data is not working
+assistant I can help with your mobile data. First, I need to verify your identity. Please provide one of the following:
+
+- Your phone number
+- Your customer ID
+- Your full name together with your date of birth (YYYY-MM-DD)
+you My phone number is 555-123-2002
+  -> identify_customer(phone_number='555-123-2002')
+  <- identified
+  -> get_lines()
+  <- found
+assistant Thank you, John. I've verified your account. The line with number 555-123-2002 is active on the Premium Plan. It has 8.7 GB of its 15 GB data limit used, so it has not run out of data.
+
+To help troubleshoot, can you tell me what you see on your phone? For example, is there no signal at all, or do you see signal but pages won't load? Also, are you currently in an area outside your home network?
+
+See the rows behind this: show conversation 6d7da222-fb4a-4fc5-9316-8d1551e88359

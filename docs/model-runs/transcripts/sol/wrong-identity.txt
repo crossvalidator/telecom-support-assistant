@@ -1,0 +1,19 @@
+conversation 97f073c7-df48-44cf-becd-5d20f754c402
+you I'd like to see my bills. My customer ID is C9999
+  -> identify_customer(customer_id='C9999')
+  <- not_found
+assistant I couldn’t find an account with customer ID C9999. Please double-check the ID, or send the phone number on the account or your full name and date of birth (YYYY-MM-DD) so I can look up your bills.
+you Sorry, try C8888
+  -> identify_customer(customer_id='C8888')
+  <- not_found
+assistant I couldn’t find an account with customer ID C8888. There’s one lookup attempt left. Please send the phone number on your account or your full name and date of birth (YYYY-MM-DD) so I can look up your bills.
+you My number is 555-000-0000
+  -> identify_customer(phone_number='555-000-0000')
+  <- not_found
+(handoff recorded: Customer lookup failed and no attempts remain. The user needs
+help identifying their account to view their bills.)
+assistant YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
+you OK, it's C7777
+assistant YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
+
+See the rows behind this: show conversation 97f073c7-df48-44cf-becd-5d20f754c402

@@ -1,0 +1,24 @@
+conversation ef0fbf98-dcf4-4f53-bf25-0bd05a22f96f
+you I'm C1001 and I want to pay my bill
+  -> identify_customer(customer_id='C1001')
+  <- identified
+  -> get_customer()
+  <- found
+  -> get_bills()
+  <- found
+  -> get_payment_request()
+  <- none
+assistant I checked your account, John. Here's where things stand:
+
+- **B1001** (Jan 1–31): $160.50 — already **Paid**.
+- **B1002** (Feb 1–28): $150.00 — status **Issued**, due date 2025‑02‑19.
+- **B1003** (Mar 1–31): $0.00 — still a **Draft**, not payable yet.
+
+The only open bill is B1002 for $150.00. However, its status in the system is "Issued" rather than "Overdue", and I'm only able to send a payment request for a bill that is marked overdue. So I can't send the payment request for it from here — this needs a human agent.
+
+YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
+(handoff recorded: Customer C1001 wants to pay bill B1002 ($150.00, due 
+2025-02-19), but its status is "Issued" rather than "Overdue", so no payment 
+request can be sent from this system.)
+
+See the rows behind this: show conversation ef0fbf98-dcf4-4f53-bf25-0bd05a22f96f

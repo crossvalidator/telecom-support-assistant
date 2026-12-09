@@ -1,0 +1,53 @@
+conversation c804bcfc-3415-418a-aef1-d45cb56e44ca
+you I'm C1002 and I want to pay my overdue bill
+  -> identify_customer(customer_id='C1002')
+  <- identified
+  -> get_bills()
+  <- found
+  -> send_payment_request(bill_id='B1005')
+╭─────── Payment request ────────╮
+│ Bill B1005   amount $425.00    │
+│ Answer by 2026-12-10 20:55 UTC │
+╰────────────────────────────────╯
+  <- created
+assistant A payment request for your overdue bill **B1005** ($425.00, due 2025-02-26) has been sent to you. The bill is now in **Awaiting Payment** status.
+
+Please open your app and **accept the payment request yourself** — I can't approve it on your behalf. Once you accept, the payment will be processed and the bill status will update to Paid.
+
+The customer leaves without answering. Later, a new conversation:
+conversation 303a4f1f-108c-4e7d-bf99-8ac6c756f6d9
+you This is C1002, I'd like to pay my bill
+  -> identify_customer(customer_id='C1002')
+  <- identified
+  -> get_customer()
+  -> get_bills()
+  <- found
+  <- found
+  -> get_payment_request()
+  <- found
+assistant Thanks, Sarah — I've pulled up your account.
+
+Your current bill is **B1005**, $425.00 for the Feb 1–28, 2025 period, issued 2025-02-05, due **2025-02-26**. It isn't overdue yet, and there is already an open payment request on it ($425.00) that's waiting for your approval.
+
+You'll need to approve it yourself in your app — I can't accept it on your behalf. Once you approve it, the payment system processes the payment and the bill status changes to Paid.
+
+Just let me know once you've done that and I'll confirm the status for you.
+  1. Debit Card ending 1234 (expires 12/2026)
+  2. Credit Card ending 5678 (expires 06/2027)
+you approve with method 1
+(you chose to approve)
+assistant I can see you accepted the payment request for bill B1005. I'm processing the payment now.
+(payment: charging)
+Payment request paid; bill B1005 is Paid.
+(automated message to the assistant: the payment request has ended)
+  -> get_payment_request()
+  <- found
+assistant Good news, Sarah — the payment went through. ✅
+
+- **Bill:** B1005 (Feb 1–28, 2025)
+- **Amount charged:** $425.00
+- **Status:** Paid
+
+You're all set, and nothing is outstanding on your account. Anything else I can help you with?
+
+See the rows behind this: show conversation 303a4f1f-108c-4e7d-bf99-8ac6c756f6d9

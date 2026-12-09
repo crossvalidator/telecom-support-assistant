@@ -1,0 +1,12 @@
+conversation b655a51b-694e-427d-8768-7b3ec0d64bb0
+you I'm C1001. Please change the plan on line 555-123-2001 to the Premium Plan.
+  -> identify_customer(customer_id='C1001')
+  <- identified
+  -> get_lines()
+  <- found
+(handoff recorded: Customer C1001 requests plan change on line 555-123-2001 
+(L1001) from Basic Plan to Premium Plan. Plan changes are not available in this 
+system.)
+assistant YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
+
+See the rows behind this: show conversation b655a51b-694e-427d-8768-7b3ec0d64bb0

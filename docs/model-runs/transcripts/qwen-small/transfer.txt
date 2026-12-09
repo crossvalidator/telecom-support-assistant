@@ -1,0 +1,16 @@
+conversation 2678999e-b1d2-42e2-b16f-665f01c67cb6
+you I'm C1001. Please change the plan on line 555-123-2001 to the Premium Plan.
+  -> identify_customer(customer_id='C1001')
+  <- identified
+  -> get_lines()
+  -> get_plans()
+  <- found
+  <- found
+assistant Line 555-123-2001 (line ID L1001) is currently on the **Basic Plan** — 5 GB/month at $40.00/month. The **Premium Plan** is 15 GB/month at $65.00/month, with extra data at $2.00 per GB.
+
+I'm not able to make plan changes myself, so I'll hand you to an agent who can process this.
+(handoff recorded: Customer John Smith (C1001) requests a plan change to the 
+Premium Plan for line 555-123-2001 (L1001); plan changes are not available in 
+this system.)
+
+See the rows behind this: show conversation 2678999e-b1d2-42e2-b16f-665f01c67cb6

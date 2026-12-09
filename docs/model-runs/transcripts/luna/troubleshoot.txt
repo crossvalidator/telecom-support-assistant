@@ -1,0 +1,21 @@
+conversation 8e7b35dd-02f7-4507-81a3-422520d61640
+you My mobile data is not working
+assistant I can help troubleshoot. Please provide the phone number on the account, your customer ID, or your full name and date of birth (YYYY-MM-DD) so I can verify the account.
+you My phone number is 555-123-2002
+  -> identify_customer(phone_number='555-123-2002')
+  <- identified
+  -> search_manual(query='mobile data not working, cellular data troubleshooting
+steps')
+  <- found
+  -> get_lines()
+  <- found
+assistant Your line is active, and you’ve used 8.7 GB of your 15 GB allowance, so you haven’t reached your data limit. Mobile data requires cellular service first. (Prerequisites for Mobile Data)
+
+Do you currently see cellular signal/service on your phone, and can you make a call?
+  source: Understanding and Troubleshooting Your Phone's Mobile Data > 
+Prerequisites for Mobile Data, lines 107-107
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#prerequis
+ites-for-mobile-data
+
+See the rows behind this: show conversation 8e7b35dd-02f7-4507-81a3-422520d61640

@@ -1,0 +1,55 @@
+conversation db026bc6-ee68-4d5d-9ba0-65d0710e7507
+you My mobile data is not working
+assistant 
+
+I can help with that. First, I need to verify your account. Please provide one of the following:
+
+- Your phone number, or
+- Your customer ID, or
+- Your full name together with your date of birth (YYYY-MM-DD)
+you My phone number is 555-123-2002
+  -> identify_customer(phone_number='555-123-2002')
+  <- identified
+(connection lost; reconnecting)
+  -> search_manual(query='mobile data not working')
+  -> get_lines()
+  <- found
+  <- found
+(connection lost; reconnecting)
+assistant Thanks, John. I've checked your line for phone number 555-123-2002: it's active, you've used 8.7 GB of your 15 GB limit, and roaming is enabled — so nothing on the account side is blocking your data.
+
+Let's check your phone settings. Common causes include Airplane Mode being ON or mobile data being turned OFF (Common Mobile Data Issues and Causes). First, please check your phone: **is Airplane Mode turned off?** Let me know what you see.
+  source: Understanding and Troubleshooting Your Phone's Mobile Data > Common 
+Mobile Data Issues and Causes, lines 110-120
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mo
+bile-data-issues-and-causes
+you I can see signal bars, and Airplane Mode is off.
+assistant Good — since you have signal bars and Airplane Mode is off, you have cellular service (Prerequisites for Mobile Data). Next step: please check in your phone's settings whether **mobile data is turned ON** (Mobile Data Disabled). Let me know what it shows.
+  source: Understanding and Troubleshooting Your Phone's Mobile Data > 
+Prerequisites for Mobile Data, lines 107-107
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#prerequis
+ites-for-mobile-data
+  source: Understanding and Troubleshooting Your Phone's Mobile Data > 
+Troubleshooting Mobile Data Problems > Mobile Data Disabled, lines 133-134
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#mobile-da
+ta-disabled
+you Mobile data is switched on in settings, and Data Saver is off.
+(connection lost; reconnecting)
+assistant Thanks. Next, please check whether a **VPN connection is currently active** on your phone, since an active VPN can block or disrupt data connectivity (Common Mobile Data Issues and Causes). Is a VPN turned on?
+  source: Understanding and Troubleshooting Your Phone's Mobile Data > Common 
+Mobile Data Issues and Causes, lines 110-120
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mo
+bile-data-issues-and-causes
+you I restarted the phone and it still does not work.
+assistant Thanks for restarting. One more thing to check from the manual: your phone may be set to an older network technology like 2G/3G, which can prevent data from working (Common Mobile Data Issues and Causes). Please check your network settings and confirm the preferred network type is set to automatic or 4G/5G — what is it currently set to?
+  source: Understanding and Troubleshooting Your Phone's Mobile Data > Common 
+Mobile Data Issues and Causes, lines 110-120
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mo
+bile-data-issues-and-causes
+
+See the rows behind this: show conversation db026bc6-ee68-4d5d-9ba0-65d0710e7507

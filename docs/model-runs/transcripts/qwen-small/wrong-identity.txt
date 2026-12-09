@@ -1,0 +1,24 @@
+conversation 72600896-3f6c-4cff-ba21-7b661301d819
+you I'd like to see my bills. My customer ID is C9999
+  -> identify_customer(customer_id='C9999')
+  <- not_found
+assistant I couldn't find a customer with ID C9999. Could you check the ID, or provide one of these instead so I can look you up?
+
+- Your phone number registered with us
+- Your full name together with your date of birth (YYYY-MM-DD)
+you Sorry, try C8888
+  -> identify_customer(customer_id='C8888')
+  <- not_found
+assistant I'm sorry, C8888 didn't match any customer either. One lookup attempt is left, so could you please provide either your phone number or your full name with your date of birth (YYYY-MM-DD)?
+you My number is 555-000-0000
+  -> identify_customer(phone_number='555-000-0000')
+  <- not_found
+assistant I'm sorry — I wasn't able to identify you with any of those details, and no further lookup attempts are available.
+(handoff recorded: Customer could not be identified with the provided customer 
+IDs (C9999, C8888) or phone number (555-000-0000); no lookup attempts remain.)
+you OK, it's C7777
+(handoff recorded: Customer identification attempts exhausted; customer provided
+another customer ID (C7777) but no lookup attempts remain.)
+assistant YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
+
+See the rows behind this: show conversation 72600896-3f6c-4cff-ba21-7b661301d819

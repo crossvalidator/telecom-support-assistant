@@ -1,0 +1,57 @@
+conversation 13cc6096-92f6-4581-b172-57b201e233a5
+you What plan am I on?
+assistant 
+
+I'd be happy to help with that. First, I need to verify your identity. Could you please provide one of the following?
+
+- Your phone number
+- Your customer ID
+- Your full name **and** date of birth (YYYY-MM-DD)
+you My customer ID is C1001
+  -> identify_customer(customer_id='C1001')
+  <- identified
+  -> get_lines()
+  <- found
+assistant You have three lines, each on the following plans:
+
+- **Line 555-123-2001**: Basic Plan (5 GB data limit, $40/month)
+- **Line 555-123-2002**: Premium Plan (15 GB data limit, $65/month)
+- **Line 555-123-2003**: Basic Plan (5 GB data limit, $40/month) — *this line is currently suspended*
+
+Is there anything else I can help you with?
+you And what bills do I have?
+  -> get_bills()
+  <- found
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+assistant Here are your bills:
+
+**B1001** — Period: Jan 1–31, 2025
+- Total: $160.50
+- Due date: Jan 19, 2025
+- Status: **Paid**
+- Items:
+  - Basic Plan – Line 555-123-2001: $40.00
+  - Premium Plan – Line 555-123-2002: $65.00
+  - Basic Plan – Line 555-123-2003: $40.00
+  - Data Overage – Line 555-123-2002: $15.50
+
+**B1002** — Period: Feb 1–28, 2025
+- Total: $150.00
+- Due date: Feb 19, 2025
+- Status: **Issued**
+- Items:
+  - Basic Plan – Line 555-123-2001: $40.00
+  - Premium Plan – Line 555-123-2002: $65.00
+  - Basic Plan – Line 555-123-2003: $40.00
+  - Suspension Fee – Line 555-123-2003: $5.00
+
+**B1003** — Period: Mar 1–31, 2025
+- Total: $0.00
+- Due date: Mar 15, 2025
+- Status: **Draft**
+- No line items yet
+
+Is there anything else I can help you with?
+
+See the rows behind this: show conversation 13cc6096-92f6-4581-b172-57b201e233a5

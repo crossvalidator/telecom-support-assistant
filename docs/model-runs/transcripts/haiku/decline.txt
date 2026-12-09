@@ -1,0 +1,34 @@
+conversation 328853f4-9a0f-4880-b28c-3d35c3d924d8
+you I'm C1002 and I want to pay my overdue bill
+  -> identify_customer(customer_id='C1002')
+  <- identified
+  -> get_bills()
+  <- found
+assistant I found your overdue bill:
+
+- **Bill ID:** B1005
+- **Billing period:** February 1–28, 2025
+- **Amount due:** $425.00
+- **Due date:** February 26, 2025
+- **Status:** Overdue
+- **Charge:** Unlimited Plus - 5 Lines Family Plan
+
+Would you like me to send a payment request for this bill? Once sent, you'll need to accept it in your app to complete the payment.
+you Yes, please send the payment request.
+  -> send_payment_request(bill_id='B1005')
+╭─────── Payment request ────────╮
+│ Bill B1005   amount $425.00    │
+│ Answer by 2026-12-10 20:57 UTC │
+╰────────────────────────────────╯
+  <- created
+assistant I've sent a payment request for $425.00 on bill B1005. Its status is now Awaiting Payment.
+
+Please open your app and accept the request to complete the payment. If you decline it, nothing will be charged. I'll check the outcome once the request has been answered.
+  1. Debit Card ending 1234 (expires 12/2026)
+  2. Credit Card ending 5678 (expires 06/2027)
+you decline
+(you chose to decline)
+Payment request declined; bill B1005 is Overdue.
+assistant I can see you declined the payment request for bill B1005, so nothing was charged. What would you like to do instead?
+
+See the rows behind this: show conversation 328853f4-9a0f-4880-b28c-3d35c3d924d8

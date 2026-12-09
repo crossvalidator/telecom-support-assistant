@@ -1,0 +1,38 @@
+conversation e6b0739a-0c8a-43d1-839a-244509ea0f92
+you My mobile data is not working
+assistant I can help with that. First, I'll need to identify your account. Could you please give me one of the following:
+
+- your phone number,
+- your customer ID, or
+- your full name together with your date of birth (YYYY-MM-DD)
+you My phone number is 555-123-2002
+  -> identify_customer(phone_number='555-123-2002')
+  <- identified
+  -> get_customer()
+  <- found
+  -> search_manual(query='mobile data not working')
+  -> get_lines()
+  <- found
+  <- found
+assistant Thanks, John — I found your account. Your line 555-123-2002 is Active, has 8.7 GB of your 15 GB Premium Plan allowance used (so you haven't hit your data limit), and roaming is enabled on it. So the issue is most likely on the phone itself. Let me start with the basics from the support manual.
+  -> search_manual(query='check status bar signal cellular service 
+troubleshooting first step')
+  <- found
+assistant Let's start with the first check. Could you look at your phone's status bar (top of the screen) and tell me what you see — specifically:
+
+1. Is Airplane Mode showing? (Diagnostic Actions (Read-only))
+2. Is there a signal strength icon (and how many bars), or does it say "No Signal"? (Diagnostic Actions (Read-only))(Diagnosing Service Issues)
+3. Does it say "Data Enabled" or "Data Disabled"? (Diagnostic Actions (Read-only))
+4. Is Data Saver, Wi-Fi, or VPN showing? (Diagnostic Actions (Read-only))
+  source: What the user can do on their device > Diagnostic Actions (Read-only),
+lines 16-32
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#diagnosti
+c-actions-read-only
+  source: Understanding and Troubleshooting Your Phone's Cellular Service > 
+Diagnosing Service Issues, lines 70-71
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#diagnosin
+g-service-issues
+
+See the rows behind this: show conversation e6b0739a-0c8a-43d1-839a-244509ea0f92

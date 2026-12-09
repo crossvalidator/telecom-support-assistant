@@ -1,0 +1,18 @@
+conversation 1c5280da-efb0-4b6e-afbb-95ba90cd5920
+you I'm C1001 and I want to pay my bill
+  -> identify_customer(customer_id='C1001')
+  <- identified
+  -> get_bills()
+  <- found
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+assistant I found your account, John. Your outstanding bill is **B1002** for **$150.00**, due **February 19, 2025**. However, it is currently marked as **Issued** rather than **Overdue** in our system, and I can only send payment requests for bills that are flagged as overdue.
+
+Would you like me to transfer you to a human agent to help with the payment, or is there anything else I can help you with?
+
+See the rows behind this: show conversation 1c5280da-efb0-4b6e-afbb-95ba90cd5920

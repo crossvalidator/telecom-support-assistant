@@ -1,0 +1,43 @@
+conversation 8eb77d87-e7e2-4994-86e6-236c5d8db46c
+you I'm C1002 and I want to pay my overdue bill
+  -> identify_customer(customer_id='C1002')
+  <- identified
+  -> get_bills()
+  <- found
+  -> send_payment_request(bill_id='B1005')
+╭─────── Payment request ────────╮
+│ Bill B1005   amount $425.00    │
+│ Answer by 2026-12-10 21:36 UTC │
+╰────────────────────────────────╯
+  <- created
+assistant Hi Sarah, I've sent a payment request for your overdue bill B1005. It covers February 1–28, 2025, and the amount is $425.00.
+
+To pay it, open your app and accept the request. I can't accept it for you. Once the payment goes through, I'll check that the bill shows as paid and let you know.
+
+The customer leaves without answering. Later, a new conversation:
+conversation 06fdd937-178a-4aff-b24a-b9c43e4ec682
+you This is C1002, I'd like to pay my bill
+  -> identify_customer(customer_id='C1002')
+  <- identified
+  -> get_bills()
+  <- found
+  -> get_payment_request()
+  <- found
+assistant Hi Sarah, I've verified your account. You already have a payment request open for your February bill (B1005), which is for $425.00. It's waiting for your approval.
+
+To pay the bill, please open your app and accept that request. I can't approve it for you. Once the payment goes through, I'll check that the bill shows as Paid.
+
+Your other bill, B1004, is already paid. Is there anything else I can help with?
+  1. Debit Card ending 1234 (expires 12/2026)
+  2. Credit Card ending 5678 (expires 06/2027)
+you approve with method 1
+(you chose to approve)
+assistant I can see you accepted the payment request for bill B1005. I'm processing the payment now.
+(payment: charging)
+Payment request paid; bill B1005 is Paid.
+(automated message to the assistant: the payment request has ended)
+  -> get_payment_request()
+  <- found
+assistant Your payment of $425.00 for bill B1005 went through, and the bill now shows as Paid. Is there anything else I can help you with?
+
+See the rows behind this: show conversation 06fdd937-178a-4aff-b24a-b9c43e4ec682

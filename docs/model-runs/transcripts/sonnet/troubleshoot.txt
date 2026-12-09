@@ -1,0 +1,29 @@
+conversation a80d7fa5-f4b6-4772-a3c2-858401f260c5
+you My mobile data is not working
+assistant I'm sorry your mobile data isn't working. I can help with that. First I need to identify you. Please give me one of the following:
+
+- The phone number on your account
+- Your customer ID
+- Your full name and date of birth (YYYY-MM-DD)
+you My phone number is 555-123-2002
+  -> identify_customer(phone_number='555-123-2002')
+  <- identified
+  -> get_lines()
+  -> search_manual(query='mobile data not working')
+  <- found
+  <- found
+assistant Thanks, John. I found your line 555-123-2002. It's active, it's on the Premium Plan, and it has used 8.7 of 15 GB. Roaming is enabled on it. The account looks fine, so the cause is probably a setting on your phone. Mobile data needs cellular service first (Prerequisites for Mobile Data). Airplane Mode can also block mobile data (Common Mobile Data Issues and Causes).
+
+First step: is Airplane Mode on right now? You can check the status bar or your quick settings. Please tell me what you see.
+  source: Understanding and Troubleshooting Your Phone's Mobile Data > 
+Prerequisites for Mobile Data, lines 107-107
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#prerequis
+ites-for-mobile-data
+  source: Understanding and Troubleshooting Your Phone's Mobile Data > Common 
+Mobile Data Issues and Causes, lines 110-120
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mo
+bile-data-issues-and-causes
+
+See the rows behind this: show conversation a80d7fa5-f4b6-4772-a3c2-858401f260c5

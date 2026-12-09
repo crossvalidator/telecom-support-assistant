@@ -1,0 +1,30 @@
+conversation f6d5d161-a953-45bd-8318-9a20b3e92d21
+(the mock payment provider is set: charges.create decline=true)
+you I'm C1002 and I want to pay my overdue bill
+  -> identify_customer(customer_id='C1002')
+  <- identified
+  -> get_bills()
+  <- found
+  -> send_payment_request(bill_id='B1005')
+╭─────── Payment request ────────╮
+│ Bill B1005   amount $425.00    │
+│ Answer by 2026-12-10 21:36 UTC │
+╰────────────────────────────────╯
+  <- created
+assistant Hi Sarah, I've sent a payment request for your overdue bill B1005 (February 2025, $425.00). Please open your app and accept or decline the request. I can't approve it for you. Once the request finishes, I'll check the outcome and confirm whether the bill is paid.
+  1. Debit Card ending 1234 (expires 12/2026)
+  2. Credit Card ending 5678 (expires 06/2027)
+you approve with method 1
+(you chose to approve)
+assistant I can see you accepted the payment request for bill B1005. I'm processing the payment now.
+(payment: charging)
+Payment request failed; bill B1005 is Overdue.
+(automated message to the assistant: the payment request has ended)
+  -> get_payment_request()
+  <- found
+assistant Your payment for bill B1005 didn't go through. The card was declined, so you weren't charged. The bill is still overdue.
+
+Do you want me to send a new payment request?
+(the mock payment provider is set: clear)
+
+See the rows behind this: show conversation f6d5d161-a953-45bd-8318-9a20b3e92d21

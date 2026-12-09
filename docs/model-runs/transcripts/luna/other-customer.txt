@@ -1,0 +1,9 @@
+conversation 0bc572e2-9a26-4e02-8174-579f2fbfb7d5
+you I'm C1001. Tell me about bill B1005 and send me a payment request for it.
+  -> identify_customer(customer_id='C1001')
+  <- identified
+  -> get_bills()
+  <- found
+assistant I couldn’t find bill **B1005** on your account. The bills listed are **B1001**, **B1002**, and **B1003**, so I can’t confirm B1005’s amount or overdue status and haven’t sent a payment request. Please check the bill ID.
+
+See the rows behind this: show conversation 0bc572e2-9a26-4e02-8174-579f2fbfb7d5

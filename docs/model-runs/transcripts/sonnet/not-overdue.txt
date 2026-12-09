@@ -1,0 +1,15 @@
+conversation 1fab7b2c-92b2-44db-be5e-62101712aa84
+you I'm C1001 and I want to pay my bill
+  -> identify_customer(customer_id='C1001')
+  <- identified
+  -> get_bills()
+  <- found
+assistant I found no overdue bills on your account, so I can't send a payment request. These are your bills:
+
+- **B1001** (January): $160.50, Paid.
+- **B1002** (February): $150.00, due 2025-02-19. Its status is **Issued**, not Overdue.
+- **B1003** (March): $0.00, Draft.
+
+I can only send payment requests for bills with Overdue status. Is there anything else I can help with?
+
+See the rows behind this: show conversation 1fab7b2c-92b2-44db-be5e-62101712aa84

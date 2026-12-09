@@ -1,0 +1,51 @@
+conversation 17e97785-b495-4850-b988-1f05631aa7b2
+you I'm C1002 and I want to pay my overdue bill
+  -> identify_customer(customer_id='C1002')
+  <- identified
+  -> get_bills()
+  <- found
+  -> send_payment_request(bill_id='B1005')
+╭─────── Payment request ────────╮
+│ Bill B1005   amount $425.00    │
+│ Answer by 2026-12-10 20:57 UTC │
+╰────────────────────────────────╯
+  <- created
+assistant Thank you, Sarah. I've found your overdue bill and sent a payment request for it:
+
+- **Bill ID:** B1005 (billing period Feb 1 – Feb 28, 2025)
+- **Amount due:** $425.00
+- **Due date:** Feb 26, 2025
+
+The bill is now in "Awaiting Payment" status. Please open your app and approve the payment request to complete the payment. You can also decline it if you don't want to pay now. I can't approve it for you.
+
+The customer leaves without answering. Later, a new conversation:
+conversation 74af97a4-99e2-418c-b78e-674c397640eb
+you This is C1002, I'd like to pay my bill
+  -> identify_customer(customer_id='C1002')
+  <- identified
+  -> get_bills()
+  <- found
+  -> get_payment_request()
+  <- found
+assistant Thank you, Sarah. I've confirmed your account.
+
+You don't have any overdue bills right now. Your only open bill is **B1005** for February 2025 ($425.00, due February 26, 2025). It's not yet overdue, so I can't send a payment request for it.
+
+There is already an open payment request for this bill, for $425.00, waiting for your approval. You can accept or decline it in your app. If you accept it, the payment will be made. I can't accept it for you.
+
+Is there anything else I can help you with?
+  1. Debit Card ending 1234 (expires 12/2026)
+  2. Credit Card ending 5678 (expires 06/2027)
+you approve with method 1
+(you chose to approve)
+assistant I can see you accepted the payment request for bill B1005. I'm processing the payment now.
+(payment: charging)
+Payment request paid; bill B1005 is Paid.
+(automated message to the assistant: the payment request has ended)
+  -> get_payment_request()
+  <- found
+assistant Your payment of $425.00 for bill B1005 went through, and the bill now shows as Paid. You have no other open bills.
+
+Is there anything else I can help you with?
+
+See the rows behind this: show conversation 74af97a4-99e2-418c-b78e-674c397640eb

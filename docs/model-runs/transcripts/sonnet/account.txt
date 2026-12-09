@@ -1,0 +1,43 @@
+conversation 528c4263-04ed-4248-8777-ae95cf92d288
+you What plan am I on?
+assistant I can help with that. First I need to verify your identity. Please give me one of the following:
+
+- The phone number on your account
+- Your customer ID
+- Your full name and date of birth (YYYY-MM-DD)
+you My customer ID is C1001
+  -> identify_customer(customer_id='C1001')
+  <- identified
+  -> get_lines()
+  -> get_plans()
+  <- found
+  <- found
+assistant Thanks, John. You have three lines on your account:
+
+| Line | Phone number | Plan | Data limit | Price per month | Status |
+|---|---|---|---|---|---|
+| L1001 | 555-123-2001 | Basic Plan | 5 GB | $40 | Active |
+| L1002 | 555-123-2002 | Premium Plan | 15 GB | $65 | Active |
+| L1003 | 555-123-2003 | Basic Plan | 5 GB | $40 | Suspended |
+
+Is there anything else I can help with on any of these lines?
+you And what bills do I have?
+  -> get_bills()
+  <- found
+assistant You have three bills on your account:
+
+| Bill | Period | Amount due | Due date | Status |
+|---|---|---|---|---|
+| B1001 | Jan 1 – Jan 31, 2025 | $160.50 | Jan 19, 2025 | Paid |
+| B1002 | Feb 1 – Feb 28, 2025 | $150.00 | Feb 19, 2025 | Issued |
+| B1003 | Mar 1 – Mar 31, 2025 | $0.00 | Mar 15, 2025 | Draft |
+
+- **B1001** covers the three plan charges ($40, $65 and $40) plus a $15.50 data overage on 555-123-2002.
+- **B1002** covers the three plan charges plus a $5.00 suspension fee on 555-123-2003.
+- **B1003** is a draft with no charges yet.
+
+B1002's due date has passed, but its status is "Issued", not "Overdue". I can only send a payment request for a bill with Overdue status, so I can't send one for B1002 right now.
+
+Is there anything else I can help with?
+
+See the rows behind this: show conversation 528c4263-04ed-4248-8777-ae95cf92d288

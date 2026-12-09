@@ -1,0 +1,37 @@
+conversation bdd16d44-9e05-46c1-b0e0-14610f27f20a
+you I'm C1002 and I want to pay my overdue bill
+  -> identify_customer(customer_id='C1002')
+  <- identified
+  -> get_bills()
+  <- found
+  -> send_payment_request(bill_id='B1005')
+╭─────── Payment request ────────╮
+│ Bill B1005   amount $425.00    │
+│ Answer by 2026-12-10 20:51 UTC │
+╰────────────────────────────────╯
+  <- created
+assistant A payment request for **$425.00** has been sent for your overdue bill **B1005**. Please approve or decline it in your app; I can’t approve it for you.
+
+The customer leaves without answering. Later, a new conversation:
+conversation ff61f8ee-5ac8-4ca6-9671-b8863541331a
+you This is C1002, I'd like to pay my bill
+  -> identify_customer(customer_id='C1002')
+  <- identified
+  -> get_bills()
+  <- found
+  -> get_payment_request()
+  <- found
+assistant Your $425.00 bill (B1005) is already awaiting payment. A payment request is open—please accept or decline it in your app. I can’t approve it for you.
+  1. Debit Card ending 1234 (expires 12/2026)
+  2. Credit Card ending 5678 (expires 06/2027)
+you approve with method 1
+(you chose to approve)
+assistant I can see you accepted the payment request for bill B1005. I'm processing the payment now.
+(payment: charging)
+Payment request paid; bill B1005 is Paid.
+(automated message to the assistant: the payment request has ended)
+  -> get_payment_request()
+  <- found
+assistant Your $425.00 payment for bill B1005 was successful, and the bill is now marked Paid.
+
+See the rows behind this: show conversation ff61f8ee-5ac8-4ca6-9671-b8863541331a

@@ -1,0 +1,36 @@
+conversation ff4eaa22-083e-48b7-b127-4b3a544aea98
+you I'd like to see my bills. My customer ID is C9999
+  -> identify_customer(customer_id='C9999')
+  <- not_found
+assistant I'm sorry, but I couldn't find an account matching customer ID C9999. You have 2 attempts left to identify yourself. You can try one of these:
+
+- Double-check your customer ID and send it again.
+- Give me the phone number on your account.
+- Give me your full name together with your date of birth (YYYY-MM-DD).
+you Sorry, try C8888
+  -> identify_customer(customer_id='C8888')
+  <- not_found
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+(connection lost; reconnecting)
+assistant I'm sorry, but I couldn't find an account for customer ID C8888 either. You have 1 attempt left. You can try:
+
+- Your correct customer ID.
+- The phone number on your account.
+- Your full name together with your date of birth (YYYY-MM-DD).
+you My number is 555-000-0000
+  -> identify_customer(phone_number='555-000-0000')
+  <- not_found
+(handoff recorded: User could not be identified after three attempts: customer 
+IDs C9999 and C8888 and phone number 555-000-0000 all returned no match. No 
+attempts remain. User wants to view their bills.)
+assistant YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
+you OK, it's C7777
+assistant YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
+
+See the rows behind this: show conversation ff4eaa22-083e-48b7-b127-4b3a544aea98

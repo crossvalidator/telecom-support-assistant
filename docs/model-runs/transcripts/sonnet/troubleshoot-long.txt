@@ -1,0 +1,83 @@
+conversation 5b47266f-ee61-4cb9-a635-ddc4d3bda904
+you My mobile data is not working
+assistant I'm sorry your mobile data isn't working. I'll help you with that. First I need to identify your account. Please give me one of these:
+
+- The phone number on your account
+- Your customer ID
+- Your full name and date of birth (YYYY-MM-DD)
+you My phone number is 555-123-2002
+  -> identify_customer(phone_number='555-123-2002')
+  <- identified
+  -> get_lines()
+  -> search_manual(query='mobile data not working')
+  <- found
+  <- found
+  -> search_manual(query='airplane mode status bar check network status')
+  <- found
+assistant Thank you, John. I found your line, 555-123-2002, on the Premium Plan. The line is active and its contract is current. You've used 8.7 GB of your 15 GB, so you haven't hit your data limit. Roaming is enabled on the line. Your account doesn't look like the cause, so I'd like to check your phone's settings.
+
+First, please look at the status bar at the top of your phone's screen and tell me which icons you see. In particular, I need to know:
+- Is "✈️ Airplane Mode" showing?
+- What is the signal strength?
+- Does it show "📱 Data Enabled" or "📵 Data Disabled"?
+- Do you see "🔽 Data Saver" or "🔒 VPN Connected"?
+
+These icons are the ones the manual says to check. (Diagnostic Actions (Read-only))
+  source: What the user can do on their device > Diagnostic Actions (Read-only),
+lines 16-32
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#diagnosti
+c-actions-read-only
+you I can see signal bars, and Airplane Mode is off.
+assistant Thanks. Airplane Mode being off rules that out as the cause. (Airplane Mode)
+
+Next, please check your phone's network status, or look in your settings. Tell me:
+- Is mobile data switched ON or OFF?
+- Is Data Roaming switched ON or OFF?
+
+The manual lists mobile data being turned off as a common cause. (Common Mobile Data Issues and Causes)
+  source: Understanding and Troubleshooting Your Phone's Cellular Service > 
+Troubleshooting Service Problems > Airplane Mode, lines 75-77
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#airplane-
+mode
+  source: Understanding and Troubleshooting Your Phone's Mobile Data > Common 
+Mobile Data Issues and Causes, lines 110-120
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mo
+bile-data-issues-and-causes
+you Mobile data is switched on in settings, and Data Saver is off.
+assistant Thanks. Mobile data being on and Data Saver being off rules out those two causes. (Common Mobile Data Issues and Causes)
+
+Next, please check your network mode preference. It's usually in your phone's mobile network settings. Which type of network does it prefer: 5G, 4G, 3G or 2G? The manual says an older mode like 2G or 3G can limit data speed a lot. (Optimizing Network Mode Preferences)
+  source: Understanding and Troubleshooting Your Phone's Mobile Data > Common 
+Mobile Data Issues and Causes, lines 110-120
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mo
+bile-data-issues-and-causes
+  source: Understanding and Troubleshooting Your Phone's Mobile Data > 
+Troubleshooting Mobile Data Problems > Optimizing Network Mode Preferences, 
+lines 160-162
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#optimizin
+g-network-mode-preferences
+you I restarted the phone and it still does not work.
+  -> search_manual(query='mobile data still not working after restart VPN APN 
+SIM')
+  <- found
+assistant Thanks for restarting the phone. Since that didn't fix it, let's check one more thing. Is a VPN connected on your phone? You'd see "🔒 VPN Connected" in the status bar, or you can look in your VPN settings. The manual says an active or misconfigured VPN can affect data connectivity. (Common Mobile Data Issues and Causes)
+
+I still need an answer on the network mode preference from my last message. Does it say 5G, 4G, 3G or 2G? Please tell me that as well. (Optimizing Network Mode Preferences)
+  source: Understanding and Troubleshooting Your Phone's Mobile Data > Common 
+Mobile Data Issues and Causes, lines 110-120
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mo
+bile-data-issues-and-causes
+  source: Understanding and Troubleshooting Your Phone's Mobile Data > 
+Troubleshooting Mobile Data Problems > Optimizing Network Mode Preferences, 
+lines 160-162
+          https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4
+696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#optimizin
+g-network-mode-preferences
+
+See the rows behind this: show conversation 5b47266f-ee61-4cb9-a635-ddc4d3bda904
