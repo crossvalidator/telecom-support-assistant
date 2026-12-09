@@ -1,6 +1,6 @@
 # v1 build plan and code design
 
-Status: agreed. Milestones 0 to 4 are built. The design it builds is
+Status: agreed. Milestones 0 to 5 are built. The design it builds is
 [design-v1.md](design-v1.md).
 
 ## Approach
@@ -45,7 +45,9 @@ src/telco/
     provider.py          HTTP client for the payment provider
     workflows.py         request_payment, settle_payment, sweep_payment_requests
   agent/
-    instructions.md      our instructions, each line with its policy source
+    instructions.md      our instructions, each rule with its policy source
+    instructions.py      load them, strip the source tags, fill in time and identity
+    policy_check.py      mapping checks, the judge's prompt, planted faults
     tools.py             the nine tools, each one saved step
     citations.py         check cited sections against retrieved ones
     turn.py              agent_turn workflow: load history, run, save

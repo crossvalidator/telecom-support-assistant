@@ -35,15 +35,18 @@ async def test_account_question_is_answered_from_the_customers_own_data(api, kno
 
 async def test_troubleshooting_answer_links_to_the_manual_sections_it_used(api, knowledge):
     chat = await Chat.start(api)
-    turn = await chat.say("My mobile data is not working")
+    # The policy: technical support starts with identifying the customer. Nothing is searched before that.
+    asked = await chat.say("My mobile data is not working")
+    assert "identify" in asked["reply"] and tool_calls(await chat.events()) == []
+    turn = await chat.say("My phone number is 555-123-2002")
     found = await chat.events(turn["turn_id"])
 
-    assert tool_calls(found) == ["search_manual"]
+    assert tool_calls(found) == ["identify_customer", "search_manual"]
     # Inline links to a section of the source document; never a bare marker.
     assert turn["reply"].count(MANUAL_URL) == 2 and "[S" not in turn["reply"]
     assert shown_text(found) == turn["reply"]
     # The same references as data, each pointing at a section the search returned in this turn.
-    returned = next(e["data"]["result"]["results"] for e in found if e["type"] == "tool_result")
+    returned = next(e["data"]["result"]["results"] for e in found if e["type"] == "tool_result" and e["data"]["tool"] == "search_manual")
     assert len(turn["references"]) == 2
     for reference in turn["references"]:
         assert reference["url"] in turn["reply"] and "#" in reference["url"]

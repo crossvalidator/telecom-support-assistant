@@ -1,6 +1,6 @@
 # v1 design note: telecom support assistant
 
-Status: agreed. Built through milestone 4 of [plan-v1.md](plan-v1.md).
+Status: agreed. Built through milestone 5 of [plan-v1.md](plan-v1.md).
 
 ## What v1 does
 
@@ -66,7 +66,9 @@ A conversation starts with no customer. The agent asks, then calls
 date of birth, as the policy lists. Code checks the match and writes the
 customer ID on the conversation row. Every other tool reads the customer from
 that row and takes no customer argument, so the model cannot read another
-customer's data. A conversation cannot change customer once set. Failed
+customer's data. Until the conversation is identified the account tools and
+the manual search refuse: the policy says technical support starts with
+identifying the customer. A conversation cannot change customer once set. Failed
 attempts are counted on the conversation row; after three, identification is
 closed for that conversation and the customer is transferred to a person.
 
@@ -334,12 +336,15 @@ where it is enforced changes.
 
 ### Checking the instructions against the policy
 
-- **Every instruction names its source.** Each line of our instructions
-  carries the policy line numbers it comes from. A line with no source is an
-  addition and must appear in a short "additions" list with its reason.
-- **Every policy line is accounted for.** A mapping file lists each policy
-  line as code, instructions, not in v1, or dropped. A test fails if a policy
-  line is unmapped, an instruction has no source, or `main_policy.md` no
+- **Every instruction names its source.** Each rule in
+  `src/telco/agent/instructions.md` ends with the policy lines it comes from,
+  such as `[P13]`, or with an addition tag such as `[A5]`. The tags are
+  removed before the text goes to the model.
+- **Every policy line is accounted for.** [policy-mapping.md](policy-mapping.md)
+  lists each policy line as instructions, code, replaced, not in v1, dropped
+  or context, and each addition with its reason. A test fails if a policy
+  line is unmapped, an instruction has no source or cites a line the mapping
+  gives to something else, an addition is unlisted, or `main_policy.md` no
   longer matches its recorded hash.
 - **A judge model.** A script gives a model only the policy and our
   instructions, not the mapping. It returns, for each policy rule, one of
@@ -347,6 +352,8 @@ where it is enforced changes.
   Code then compares its findings with the mapping: a difference the mapping
   does not declare fails the check. The judge runs on a different model from
   the one that wrote the instructions, and its report is kept in `docs/`.
+  Run it with `make judge args="--model <provider:model>"`; `--dry-run`
+  prints the prompt and calls nothing.
 - **The judge is tested first.** It is run on copies of the instructions with
   planted faults (an invented rule, a removed rule, a rule changed in
   meaning). A judge that misses a planted fault is not trusted.
@@ -403,8 +410,6 @@ To revisit when v3 is planned.
 - Traces and events hold what the customer said and what the tools returned.
   They stay on this machine unless a Logfire token is set. A production
   version would redact them.
-- The working instructions in `agent/instructions.md` are a short draft. The
-  next milestone replaces them with instructions written from the policy.
 - The scripted model plays the journeys by keyword. It checks the code around
   the model, not a model's judgement; that is what the v2 evals are for.
 - An interrupt is noticed within about a quarter of a second while a reply

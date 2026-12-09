@@ -140,7 +140,10 @@ def read_payment_request(conversation_id: str) -> dict[str, Any]:
 
 
 @tool_step("search_manual")
-def search(query: str) -> dict[str, Any]:
+def search(conversation_id: str, query: str) -> dict[str, Any]:
+    # The policy: technical support starts with identifying the customer.
+    if not conversations.customer_of(conversation_id):
+        return NOT_IDENTIFIED
     found = retrieval.search_sync(query)
     sections = [
         {key: hit[key] for key in ("ref", "chunk_id", "document", "heading_path", "url", "lines", "text")} for hit in found["results"]
@@ -225,7 +228,7 @@ async def get_plans(ctx: RunContext[Deps]) -> dict[str, Any]:
 @tools.tool
 async def search_manual(ctx: RunContext[Deps], query: str) -> dict[str, Any]:
     """Search the tech support manual. Returns sections, each with a `ref` such as S12. Cite a section by writing [S12] after the statement it supports."""
-    return await search(query)
+    return await search(ctx.deps.conversation_id, query)
 
 
 @tools.tool

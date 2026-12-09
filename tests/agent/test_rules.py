@@ -85,7 +85,7 @@ async def test_transfer_records_a_handoff_and_sends_the_fixed_message(api):
 
 async def test_a_reply_citing_a_section_that_was_not_retrieved_is_sent_back(api, knowledge):
     chat = await Chat.start(api)
-    turn = await chat.say("badcite: my mobile data is not working")
+    turn = await chat.say("I'm C1001. badcite: my mobile data is not working")
     found = await chat.events(turn["turn_id"])
 
     resets = [e["data"]["why"] for e in found if e["type"] == "step_reset"]
@@ -93,12 +93,12 @@ async def test_a_reply_citing_a_section_that_was_not_retrieved_is_sent_back(api,
     # The customer is left with the second reply only, and every reference in it was retrieved.
     assert "S999" not in turn["reply"] and turn["reply"].count(MANUAL_URL) == 2
     assert shown_text(found) == turn["reply"]
-    assert turn["usage"]["model_calls"] == 3
+    assert turn["usage"]["model_calls"] == 4
 
 
 async def test_a_reply_with_no_reference_after_a_search_is_sent_back_once(api, knowledge):
     chat = await Chat.start(api)
-    turn = await chat.say("nocite: my mobile data is not working")
+    turn = await chat.say("I'm C1001. nocite: my mobile data is not working")
     found = await chat.events(turn["turn_id"])
     assert [e["data"]["why"] for e in found if e["type"] == "step_reset"] == ["reply_sent_back"]
     assert turn["reply"].count(MANUAL_URL) == 2 and shown_text(found) == turn["reply"]
@@ -106,8 +106,8 @@ async def test_a_reply_with_no_reference_after_a_search_is_sent_back_once(api, k
 
 async def test_a_question_the_manual_does_not_cover_gets_no_reference(api, knowledge):
     chat = await Chat.start(api)
-    turn = await chat.say("look up how do I bake sourdough bread")
-    assert tool_calls(await chat.events()) == ["search_manual"]
+    turn = await chat.say("I'm C1001. look up how do I bake sourdough bread")
+    assert tool_calls(await chat.events()) == ["identify_customer", "search_manual"]
     assert turn["references"] == [] and turn["reply"] == "The support manual does not cover that."
 
 

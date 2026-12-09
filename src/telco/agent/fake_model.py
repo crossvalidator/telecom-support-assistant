@@ -51,7 +51,7 @@ INTENTS = [
     ("lines", r"\b(plan|lines?|data usage|data left|how much data|contract|roaming enabled)\b"),
     ("manual", r"\b(look up|internet|mobile data|data|mms|picture message|signal|no service|slow|roaming|airplane|sim|apn|wi-?fi|vpn|network)\b"),
 ]  # fmt: skip
-NEEDS_CUSTOMER = {"pay", "bills", "lines", "profile"}
+NEEDS_CUSTOMER = {"pay", "bills", "lines", "profile", "manual"}  # the policy: identify first, also for technical support
 
 Out = AsyncIterator[str | dict[int, DeltaToolCall]]
 
@@ -243,7 +243,7 @@ async def profile(seen: Seen, asked: str) -> Out:
 async def manual(seen: Seen, asked: str) -> Out:
     found = seen.result("search_manual")
     if found is None:
-        yield call("search_manual", query=re.sub(r"(?i)^look up:?\s*", "", asked))
+        yield call("search_manual", query=re.sub(r"(?is)^.*?look up:?\s*", "", asked))
         return
     if not found["results"]:
         yield "The support manual does not cover that."

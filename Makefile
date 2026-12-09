@@ -1,4 +1,4 @@
-.PHONY: up down test reset ingest search chat demo show fault psql logs kill-worker start-worker
+.PHONY: up down test reset ingest search chat demo show fault judge psql logs kill-worker start-worker
 
 up:        ## build the image and start everything: Postgres, Redis, the mock payment provider, the worker, the API
 	docker compose up -d --build --wait postgres redis provider worker api
@@ -29,6 +29,9 @@ show:      ## the rows behind a conversation or a payment: make show what=conver
 
 fault:     ## make the mock payment provider misbehave: make fault f="charges.create fail_next=2" ; make fault f=clear
 	docker compose --profile cli run --rm cli fault $(f)
+
+judge:     ## compare the instructions with the policy using a judge model: make judge args="--dry-run" (free) or args="--model openai:gpt-5" (paid)
+	docker compose --profile cli run --rm --no-deps -e OPENAI_API_KEY -e ANTHROPIC_API_KEY -v ./docs:/app/docs --entrypoint python cli scripts/judge_policy.py $(args)
 
 psql:      ## a SQL prompt on the platform database
 	docker compose exec postgres psql -U postgres -d platform

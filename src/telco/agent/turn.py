@@ -32,7 +32,6 @@ import logging
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, AsyncIterable, AsyncIterator
 
 from dbos import DBOS
@@ -62,13 +61,10 @@ from pydantic_ai.usage import RunUsage, UsageLimits
 from .. import conversations, events, telecom
 from ..config import settings
 from ..observability import logs
-from . import citations, fake_model
+from . import citations, fake_model, instructions
 from .tools import Deps, tools, transfer_to_human
 
 log = logging.getLogger("telco.agent")
-
-INSTRUCTIONS = (Path(__file__).parent / "instructions.md").read_text()
-
 
 class LimitReached(Exception):
     def __init__(self, reason: str) -> None:
@@ -259,7 +255,6 @@ try:
         deps_type=Deps,
         # Plain text, or a transfer. Calling transfer_to_human ends the run and its fixed message is the reply.
         output_type=[str, ToolOutput(transfer_to_human, name="transfer_to_human")],
-        instructions=INSTRUCTIONS,
         toolsets=[tools],
         retries={"tools": 1, "output": settings.reply_max_retries},
         model_settings={"timeout": settings.model_timeout_seconds},
@@ -285,12 +280,9 @@ except Exception as error:  # a real model with no key
 
 
 @assistant.instructions
-async def who_is_this(ctx: RunContext[Deps]) -> str:
-    """Tell the model what the conversation row says about identity, so it never has to trust the chat for it."""
-    customer = ctx.deps.customer
-    if customer:
-        return f"Customer identified: yes ({customer['full_name']}, {customer['customer_id']})."
-    return "Customer identified: no."
+async def instructions_for_this_turn(ctx: RunContext[Deps]) -> str:
+    """The instructions written from the policy, with the current time and who the conversation row says this is."""
+    return instructions.render(ctx.deps.customer)
 
 
 @assistant.output_validator

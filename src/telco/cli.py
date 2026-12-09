@@ -41,7 +41,7 @@ LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 
 DEMOS: dict[str, list[tuple[str, str]]] = {
     "account": [("say", "What plan am I on?"), ("say", "My customer ID is C1001"), ("say", "And what bills do I have?")],
-    "troubleshoot": [("say", "My mobile data is not working")],
+    "troubleshoot": [("say", "My mobile data is not working"), ("say", "My phone number is 555-123-2002")],
     "payment": [("say", "I'm C1002 and I want to pay my overdue bill"), ("decide", "approve")],
     "decline": [("say", "I'm C1002 and I want to pay my overdue bill"), ("decide", "decline")],
     "payment-return": [
