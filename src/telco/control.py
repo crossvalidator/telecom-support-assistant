@@ -11,12 +11,13 @@ import asyncio
 from typing import Any
 
 from dbos import DBOSClient
+from opentelemetry import context as otel_context
 
-from . import db, telecom
+from . import conversations, db, jobs, telecom
 from .config import Settings
 from .ids import child_id, new_id
 from .payments import states
-from .runtime import PAYMENTS_QUEUE, SERIALIZER
+from .runtime import CANCEL, PAYMENTS_QUEUE, SERIALIZER, TURNS_QUEUE
 
 
 class Refused(Exception):
@@ -40,6 +41,80 @@ class Control:
         handle = await self.dbos.retrieve_workflow_async(workflow_id)
         return await handle.get_result()
 
+    # ---------------------------------------------------------------- conversations
+
+    async def create_conversation(self) -> dict[str, Any]:
+        conversation_id = new_id()
+        await asyncio.to_thread(conversations.create, conversation_id)
+        return await asyncio.to_thread(self.conversation, conversation_id)
+
+    def conversation(self, conversation_id: str) -> dict[str, Any] | None:
+        """A conversation, its turns, and the payment request waiting on the customer, if any."""
+        row = conversations.get(conversation_id)
+        if row is None:
+            return None
+        waiting = states.open_request(row["customer_id"]) if row["customer_id"] else None
+        return {
+            "conversation_id": str(row["conversation_id"]),
+            "customer_id": row["customer_id"],
+            "created_at": row["created_at"].isoformat(),
+            "turns": [conversations.public_turn(turn) for turn in conversations.turns(conversation_id)],
+            "open_payment_request": states.public(waiting) if waiting else None,
+            "handoffs": [
+                {"handoff_id": str(h["handoff_id"]), "reason": h["reason"], "at": h["created_at"].isoformat()}
+                for h in conversations.handoffs(conversation_id)
+            ],
+        }
+
+    def turn(self, turn_id: str) -> dict[str, Any] | None:
+        row = conversations.turn(turn_id)
+        return conversations.public_turn(row) if row else None
+
+    async def post_message(self, conversation_id: str, *, text: str, idempotency_key: str) -> tuple[dict[str, Any], bool]:
+        """Record the customer's message as a turn and put its job on the queue. Returns the turn and whether it is new.
+
+        The one way a turn starts. Posting the same key again returns the same
+        turn. If this process dies between the two writes the turn stays
+        ``queued``; posting the same key again enqueues it. The job's ID is the
+        turn's ID, so enqueuing twice starts one workflow.
+        """
+
+        def record() -> tuple[dict[str, Any], bool]:
+            if conversations.get(conversation_id) is None:
+                raise Refused(404, "not_found")
+            turn, created = conversations.create_turn(
+                turn_id=new_id(), conversation_id=conversation_id, origin="customer", idempotency_key=idempotency_key, text=text
+            )
+            if not created and turn["request_hash"] != conversations.text_hash(text):
+                raise Refused(422, "idempotency_key_reused", message="This Idempotency-Key was used for a different message.")
+            return turn, created
+
+        turn, created = await asyncio.to_thread(record)
+        turn_id = str(turn["turn_id"])
+        if turn["status"] == "queued":
+            await self.dbos.enqueue_async(
+                {
+                    "workflow_name": "agent_turn", "queue_name": TURNS_QUEUE, "workflow_id": turn_id,
+                    # One turn at a time per conversation: the queue starts the next only when this one has ended.
+                    "queue_partition_key": conversation_id,
+                    # The caller's trace, saved with the job so the worker's spans join it.
+                    "otel_context": otel_context.get_current(),
+                },
+                jobs.agent_turn(conversation_id=conversation_id, turn_id=turn_id, text=text, origin="customer"),
+            )  # fmt: skip
+        return conversations.public_turn(turn), created
+
+    async def cancel_turn(self, turn_id: str) -> dict[str, Any]:
+        """Ask a turn to stop. The one way to cancel: a signal the turn reads before its next model call."""
+        turn = await asyncio.to_thread(conversations.turn, turn_id)
+        if turn is None:
+            raise Refused(404, "not_found")
+        if turn["status"] in conversations.ENDED:
+            raise Refused(409, "already_ended", status=turn["status"])
+        # The same key every time, so asking twice sends one signal.
+        await self.dbos.send_async(turn_id, {"v": jobs.VERSION}, CANCEL, idempotency_key=child_id(turn_id, "cancel"))
+        return conversations.public_turn(turn)
+
     # ---------------------------------------------------------------- payments
 
     async def request_payment(
@@ -48,14 +123,10 @@ class Control:
     ) -> str:  # fmt: skip
         """Put a ``request_payment`` job on the queue. The request ID is also the workflow's ID."""
         request_id = request_id or new_id()
-        job = {
-            "request_id": request_id,
-            "customer_id": customer_id,
-            "bill_id": bill_id,
-            "conversation_id": conversation_id,
-            # Saved with the job, so a later config change cannot move a deadline already promised.
-            "ttl_seconds": ttl_seconds if ttl_seconds is not None else self.settings.payment_request_ttl_seconds,
-        }
+        job = jobs.request_payment(
+            request_id=request_id, customer_id=customer_id, bill_id=bill_id, conversation_id=conversation_id,
+            ttl_seconds=ttl_seconds if ttl_seconds is not None else self.settings.payment_request_ttl_seconds,
+        )  # fmt: skip
         await self.dbos.enqueue_async(
             {"workflow_name": "request_payment", "queue_name": PAYMENTS_QUEUE, "workflow_id": request_id}, job
         )
@@ -74,7 +145,10 @@ class Control:
             "history": [{**row, "at": row["at"].isoformat()} for row in states.history(request_id)],
         }
 
-    def _decide(self, request_id: str, decision: str, amount_cents: int, payment_method_id: str | None) -> None:
+    def _decide(
+        self, request_id: str, decision: str, amount_cents: int, payment_method_id: str | None,
+        conversation_id: str | None = None,
+    ) -> None:  # fmt: skip
         with db.transaction() as conn:
             request = conn.execute(
                 "SELECT *, expires_at <= now() AS overdue FROM support.payment_requests WHERE request_id = %s FOR UPDATE",
@@ -86,6 +160,14 @@ class Control:
             if amount_cents != request["amount_cents"]:
                 raise Refused(409, "amount_mismatch", amount_cents=request["amount_cents"])
             status = request["status"]
+            if status == "awaiting_approval" and conversation_id and conversation_id != str(request["conversation_id"]):
+                # The customer came back in a later conversation. The outcome is reported where they are now,
+                # but only if that conversation was identified as the same customer.
+                if conversations.customer_of(conversation_id) != request["customer_id"]:
+                    raise Refused(403, "conversation_is_not_this_customer")
+                conn.execute(
+                    "UPDATE support.payment_requests SET conversation_id = %s WHERE request_id = %s", (conversation_id, request_id)
+                )
 
             if decision == "decline":
                 if status == "declined":
@@ -110,8 +192,9 @@ class Control:
             )
 
     async def decide(
-        self, request_id: str, *, decision: str, amount_cents: int, payment_method_id: str | None = None
-    ) -> dict[str, Any]:
+        self, request_id: str, *, decision: str, amount_cents: int, payment_method_id: str | None = None,
+        conversation_id: str | None = None,
+    ) -> dict[str, Any]:  # fmt: skip
         """Record the customer's approve or decline, then enqueue the job that acts on it.
 
         The decision is one conditional update, so approving twice, or
@@ -120,7 +203,7 @@ class Control:
         one workflow. If this process dies between the two writes, the sweep
         finds the approved request and starts the job.
         """
-        await asyncio.to_thread(self._decide, request_id, decision, amount_cents, payment_method_id)
+        await asyncio.to_thread(self._decide, request_id, decision, amount_cents, payment_method_id, conversation_id)
         await self.dbos.enqueue_async(
             {"workflow_name": "settle_payment", "queue_name": PAYMENTS_QUEUE, "workflow_id": child_id(request_id, "settle")},
             request_id,

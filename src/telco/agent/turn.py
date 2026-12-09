@@ -1,0 +1,291 @@
+"""agent_turn: one turn of the conversation, as a DBOS workflow.
+
+A turn is one message in and one reply out:
+
+    begin_turn      queued -> running; load who the customer is and what was said before
+    the agent       model calls and tool calls, each a saved step
+    finish_turn     save the reply and the new messages; running -> completed
+
+Between turns nothing runs. A conversation can last for days as rows in
+Postgres, and any worker can run its next turn.
+
+How this survives a crash: every model call and every tool is a step, so its
+answer is saved. A restarted worker runs this function again from the top and
+reads each saved answer back instead of calling the model or the tool again.
+
+What the model cannot do here: tools run one at a time; the customer comes
+from the conversation row; a payment is only ever *started* by a tool, and
+its outcome is only ever *read* from the database.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, AsyncIterable
+
+from dbos import DBOS
+from pydantic_ai import Agent, ModelRetry, RunContext, ToolOutput
+from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.durable_exec.dbos import DBOSDurability
+from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.messages import (
+    AgentStreamEvent,
+    FunctionToolCallEvent,
+    FunctionToolResultEvent,
+    ModelMessagesTypeAdapter,
+    ModelResponseRejectedEvent,
+    PartDeltaEvent,
+    PartStartEvent,
+    TextPart,
+    TextPartDelta,
+)
+from pydantic_ai.usage import RunUsage, UsageLimits
+
+from .. import conversations, events, telecom
+from ..config import settings
+from ..observability import logs
+from ..runtime import CANCEL
+from . import citations, fake_model
+from .tools import Deps, tools, transfer_to_human
+
+log = logging.getLogger("telco.agent")
+
+INSTRUCTIONS = (Path(__file__).parent / "instructions.md").read_text()
+
+
+class LimitReached(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class CancelRequested(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- steps
+
+
+@DBOS.step(name="begin_turn")
+async def begin_turn(job: dict[str, Any]) -> dict[str, Any]:
+    def read() -> dict[str, Any]:
+        turn = conversations.begin_turn(job["turn_id"], model_name())
+        if turn is None:
+            return {"outcome": "not_runnable"}
+        customer_id = conversations.customer_of(job["conversation_id"])
+        customer = telecom.customer(customer_id) if customer_id else None
+        return {
+            "outcome": "started",
+            "customer": {"customer_id": customer_id, "full_name": customer["full_name"]} if customer else None,
+            "history": conversations.history(job["conversation_id"]),
+        }
+
+    started = await asyncio.to_thread(read)
+    if started["outcome"] == "started":
+        await events.from_step(job["conversation_id"], "turn_start", {"turn_id": job["turn_id"], "origin": job["origin"], "text": job["text"]})
+    return started
+
+
+@DBOS.step(name="seconds_running")
+async def seconds_running(turn_id: str) -> float:
+    """How long the turn has run. A step, so a re-run of the workflow sees the number it saw the first time."""
+    return await asyncio.to_thread(conversations.seconds_running, turn_id)
+
+
+@DBOS.step(name="finish_turn", retries_allowed=True, max_attempts=5, interval_seconds=0.5, backoff_rate=2.0)
+async def finish_turn(job: dict[str, Any], ended: dict[str, Any], messages: list[Any]) -> dict[str, Any]:
+    """Save the reply and the messages in one transaction, then tell whoever is watching."""
+    turn_id, conversation_id = job["turn_id"], job["conversation_id"]
+    await asyncio.to_thread(
+        conversations.finish_turn, turn_id=turn_id, conversation_id=conversation_id, status=ended["status"],
+        reason=ended["reason"], reply=ended["reply"], references=ended["references"], messages=messages, usage=ended["usage"],
+    )  # fmt: skip
+    result = {"turn_id": turn_id, "origin": job["origin"], **ended}
+    log.info("turn ended", extra={"status": ended["status"], "reason": ended["reason"], **ended["usage"]})
+    await events.from_step(conversation_id, "turn_end", result)
+    return result
+
+
+# ---------------------------------------------------------------- limits
+
+
+async def check_cancel() -> None:
+    if await DBOS.recv_async(CANCEL, timeout_seconds=0) is not None:
+        raise CancelRequested()
+
+
+@dataclass
+class Guard(AbstractCapability[Deps]):
+    """The points where a turn can be stopped: before every model call."""
+
+    async def before_model_request(self, ctx: RunContext[Deps], request_context: Any) -> Any:
+        await check_cancel()
+        if await seconds_running(ctx.deps.turn_id) > settings.turn_max_seconds:
+            raise LimitReached("time_limit")
+        return request_context
+
+
+# ---------------------------------------------------------------- streaming
+
+
+async def stream_events(ctx: RunContext[Deps], stream: AsyncIterable[AgentStreamEvent]) -> None:
+    """Publish what the model is saying and doing, as it happens.
+
+    For model output this runs inside the model-call step. If that step is
+    being retried, watchers are first told to throw away the text the failed
+    attempt had streamed. The same is said when a finished reply is sent back
+    to the model because its references did not check out.
+    """
+    conversation_id = ctx.deps.conversation_id
+    links = citations.LinkStream(citations.sections_in(ctx.messages))
+    n = 0
+
+    async def say(type: str, data: dict[str, Any]) -> None:
+        nonlocal n
+        await events.from_step(conversation_id, type, {"turn_id": ctx.deps.turn_id, **data}, n=n)
+        n += 1
+
+    async def text(piece: str) -> None:
+        if n == 0 and events.current_attempt() > 1:
+            await say("step_reset", {"why": "model_call_retried"})
+        ready = links.feed(piece)
+        if ready:
+            await say("model_text", {"text": ready})
+
+    async for event in stream:
+        if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart) and event.part.content:
+            await text(event.part.content)
+        elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
+            await text(event.delta.content_delta)
+        elif isinstance(event, FunctionToolCallEvent):
+            await say("tool_call", {"tool": event.part.tool_name, "args": event.part.args_as_dict()})
+        elif isinstance(event, FunctionToolResultEvent):
+            await say("tool_result", {"tool": event.part.tool_name, "result": event.part.content})
+        elif isinstance(event, ModelResponseRejectedEvent):
+            await say("step_reset", {"why": "reply_sent_back"})
+    rest = links.flush()
+    if rest:
+        await say("model_text", {"text": rest})
+
+
+# ---------------------------------------------------------------- the agent
+
+
+def build_model() -> Any:
+    if settings.model_agent == "fake":
+        return fake_model.build()
+    return settings.model_agent
+
+
+def model_name() -> str:
+    return "fake-agent" if settings.model_agent == "fake" else settings.model_agent
+
+
+try:
+    assistant = Agent(
+        build_model(),
+        name="support_agent",
+        deps_type=Deps,
+        # Plain text, or a transfer. Calling transfer_to_human ends the run and its fixed message is the reply.
+        output_type=[str, ToolOutput(transfer_to_human, name="transfer_to_human")],
+        instructions=INSTRUCTIONS,
+        toolsets=[tools],
+        retries={"tools": 1, "output": settings.reply_max_retries},
+        model_settings={"timeout": settings.model_timeout_seconds},
+        capabilities=[
+            Guard(),
+            DBOSDurability(
+                event_stream_handler=stream_events,
+                # One tool call at a time: the policy's own rule, and what keeps saved steps in a fixed order.
+                parallel_execution_mode="sequential",
+                model_step_config={
+                    "retries_allowed": True,
+                    "max_attempts": settings.step_max_attempts,
+                    "interval_seconds": settings.step_retry_interval_seconds,
+                    "backoff_rate": settings.step_backoff_rate,
+                },
+            ),
+        ],
+    )
+except Exception as error:  # a real model with no key
+    raise RuntimeError(
+        f"cannot set up the model {settings.model_agent!r}: {error}. Give its provider an API key, or set MODEL_AGENT=fake to run for free."
+    ) from error
+
+
+@assistant.instructions
+async def who_is_this(ctx: RunContext[Deps]) -> str:
+    """Tell the model what the conversation row says about identity, so it never has to trust the chat for it."""
+    customer = ctx.deps.customer
+    if customer:
+        return f"Customer identified: yes ({customer['full_name']}, {customer['customer_id']})."
+    return "Customer identified: no."
+
+
+@assistant.output_validator
+async def check_references(ctx: RunContext[Deps], reply: str) -> str:
+    """A reply may only cite sections a search returned. Otherwise it goes back to the model."""
+    if ctx.tool_name:  # the transfer message, written by code
+        return reply
+    searched = any(part.part_kind == "tool-return" and part.tool_name == citations.SEARCH_TOOL and part.content.get("results")
+                   for message in _this_turn(ctx) for part in message.parts)  # fmt: skip
+    wrong = citations.problem(reply, citations.sections_in(ctx.messages), searched=searched, first_try=ctx.retry == 0)
+    if wrong:
+        log.warning("reply sent back to the model", extra={"why": wrong[:80]})
+        raise ModelRetry(wrong)
+    return reply
+
+
+def _this_turn(ctx: RunContext[Deps]) -> list[Any]:
+    """The messages of the run in progress: everything from the last message that came with the history."""
+    return [message for message in ctx.messages if getattr(message, "run_id", None) == ctx.run_id]
+
+
+# ---------------------------------------------------------------- workflow
+
+
+@DBOS.workflow(name="agent_turn")
+async def agent_turn(job: dict[str, Any]) -> dict[str, Any]:
+    """``job``: see ``jobs.agent_turn``. Returns the turn's status, reason, reply and references."""
+    with logs.bind(conversation_id=job["conversation_id"], turn_id=job["turn_id"], workflow_id=DBOS.workflow_id):
+        started = await begin_turn(job)
+        if started["outcome"] != "started":
+            return started  # the turn does not exist or has already ended; nothing to do
+        return await _run(job, started)
+
+
+async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
+    deps = Deps(conversation_id=job["conversation_id"], turn_id=job["turn_id"], customer=started["customer"])
+    usage = RunUsage()
+    ended: dict[str, Any] = {"status": "completed", "reason": None, "reply": None, "references": []}
+    messages: list[Any] = []
+    try:
+        await check_cancel()
+        result = await assistant.run(
+            job["text"],
+            deps=deps,
+            message_history=ModelMessagesTypeAdapter.validate_python(started["history"]),
+            usage=usage,
+            usage_limits=UsageLimits(request_limit=settings.turn_max_model_calls, tool_calls_limit=settings.turn_max_tool_calls),
+        )
+        sections = citations.sections_in(result.all_messages())
+        ended["reply"] = citations.render(result.output, sections)
+        ended["references"] = citations.references(result.output, sections)
+        messages = ModelMessagesTypeAdapter.dump_python(result.new_messages(), mode="json")
+    except LimitReached as stop:
+        ended.update(status="stopped", reason=stop.reason)
+    except UsageLimitExceeded as stop:
+        ended.update(status="stopped", reason="max_tool_calls" if "tool_calls_limit" in str(stop) else "max_model_calls")
+    except CancelRequested:
+        ended.update(status="cancelled", reason="cancel_requested")
+    except Exception as error:
+        log.error("turn failed", extra={"error": f"{type(error).__name__}: {error}"}, exc_info=True)
+        ended.update(status="failed", reason="agent_error")
+    ended["usage"] = {
+        "model_calls": usage.requests, "tool_calls": usage.tool_calls, "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+    }  # fmt: skip
+    return await finish_turn(job, ended, messages)

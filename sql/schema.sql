@@ -117,6 +117,14 @@ CREATE TABLE IF NOT EXISTS support.turns (
     UNIQUE (conversation_id, idempotency_key)
 );
 
+-- Added after the first version of this table. This file has no migration tool, so new columns are added like this.
+ALTER TABLE support.turns ADD COLUMN IF NOT EXISTS started_at timestamptz;
+ALTER TABLE support.turns ADD COLUMN IF NOT EXISTS model text;
+-- Model calls, tool calls and tokens the turn used. What a cost comparison between models reads.
+ALTER TABLE support.turns ADD COLUMN IF NOT EXISTS usage jsonb;
+-- The sections the reply links to: chunk ID, heading, URL, lines.
+ALTER TABLE support.turns ADD COLUMN IF NOT EXISTS reply_references jsonb;
+
 -- The model's view of the conversation: the messages each finished turn added.
 CREATE TABLE IF NOT EXISTS support.messages (
     turn_id         uuid PRIMARY KEY REFERENCES support.turns,
@@ -167,6 +175,7 @@ CREATE TABLE IF NOT EXISTS support.handoffs (
     reason          text NOT NULL,
     created_at      timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS turns_by_conversation ON support.turns (conversation_id, created_at);
 
 CREATE TABLE IF NOT EXISTS support.documents (
     document_id  text PRIMARY KEY,

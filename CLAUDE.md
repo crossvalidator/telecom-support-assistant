@@ -39,4 +39,5 @@ An AI support assistant for a fictional telecom provider. The design is in
 
 ## Commands
 
-`make up`, `make test`, `make reset`, `make down`. All run in Docker.
+`make up`, `make test`, `make reset`, `make down`, `make chat`,
+`make demo j=payment`. All run in Docker.

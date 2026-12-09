@@ -1,4 +1,4 @@
-.PHONY: up down test reset ingest search psql logs kill-worker start-worker
+.PHONY: up down test reset ingest search chat demo show fault psql logs kill-worker start-worker
 
 up:        ## build the image and start everything: Postgres, Redis, the mock payment provider, the worker, the API
 	docker compose up -d --build --wait postgres redis provider worker api
@@ -17,6 +17,18 @@ ingest:    ## chunk and embed the documents in data/docs.toml again (only what c
 
 search:    ## search the manual, e.g. make search q="my internet is slow abroad"
 	docker compose run --rm ingest python -m telco.knowledge.retrieval "$(q)"
+
+chat:      ## talk to the assistant; make chat c=<conversation id> returns to an earlier conversation
+	docker compose --profile cli run --rm cli chat $(if $(c),--conversation $(c))
+
+demo:      ## play a journey without typing: make demo j=account | troubleshoot | payment | decline | payment-return
+	docker compose --profile cli run --rm cli demo $(j)
+
+show:      ## the rows behind a conversation or a payment: make show what=conversation id=<id>
+	docker compose --profile cli run --rm cli show $(what) $(id)
+
+fault:     ## make the mock payment provider misbehave: make fault f="charges.create fail_next=2" ; make fault f=clear
+	docker compose --profile cli run --rm cli fault $(f)
 
 psql:      ## a SQL prompt on the platform database
 	docker compose exec postgres psql -U postgres -d platform

@@ -4,7 +4,8 @@ Nothing outside this file, and no model, decides when money moves.
 
     request_payment   check the bill, open a request, bill -> Awaiting Payment.     Ends.
                       (the customer approves or declines; see control.py)
-    settle_payment    charge the provider once, bill -> Paid, read the bill back.   Ends.
+    settle_payment    charge the provider once, bill -> Paid, read the bill back,
+                      then give the agent a turn to tell the customer.               Ends.
     sweep             close requests nobody answered; pick up approvals left stranded.
 
 While a request waits for the customer nothing is running. The wait is a row
@@ -25,12 +26,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Awaitable, Callable
 
-from dbos import DBOS, SetWorkflowID
+from dbos import DBOS, SetEnqueueOptions, SetWorkflowID
 
-from .. import db, events, telecom
+from .. import conversations, db, events, jobs, telecom
 from ..config import settings
 from ..ids import child_id, step_key
 from ..observability import logs
+from ..runtime import TURNS_QUEUE
 from . import provider, states
 
 log = logging.getLogger("telco.payments")
@@ -112,6 +114,43 @@ def summary(request: dict[str, Any]) -> dict[str, Any]:
     """What a payment workflow returns and publishes: the request, and the bill's status read back."""
     bill = telecom.bill(request["bill_id"])
     return {**states.public(request), "bill_status": bill["status"] if bill else None}
+
+
+# The text of the turn the agent gets when a payment has ended. It carries no outcome: the agent
+# reads that from the database with a tool, so nobody can fake a payment by typing these words.
+OUTCOME_NOTICE = (
+    "[System notice, written by the payment system and not by the customer] The payment request for bill "
+    "{bill_id} has ended. Call get_payment_request and tell the customer the outcome."
+)
+
+
+@DBOS.step(name="open_outcome_turn")
+async def open_outcome_turn(request: dict[str, Any]) -> dict[str, Any]:
+    """Record the turn in which the agent reports a payment's outcome. Its ID comes from the request's, so it is made once."""
+    request_id = request["request_id"]
+    job = jobs.agent_turn(
+        conversation_id=request["conversation_id"], turn_id=child_id(request_id, "outcome-turn"),
+        text=OUTCOME_NOTICE.format(bill_id=request["bill_id"]), origin="system",
+    )  # fmt: skip
+    await asyncio.to_thread(
+        conversations.create_turn, turn_id=job["turn_id"], conversation_id=job["conversation_id"], origin="system",
+        idempotency_key=f"payment-outcome:{request_id}", text=job["text"],
+    )  # fmt: skip
+    return job
+
+
+async def report(request: dict[str, Any]) -> None:
+    """Publish a payment's outcome, and give the agent a turn to explain it to the customer."""
+    conversation_id = request["conversation_id"]
+    await emit(conversation_id, "payment_result", request)
+    if conversation_id is None:
+        return
+    from ..agent.turn import agent_turn  # imported here: the agent's tools import this module
+
+    job = await open_outcome_turn(request)
+    # The same queue as the customer's own messages, so this turn waits its place in the conversation.
+    with SetWorkflowID(job["turn_id"]), SetEnqueueOptions(queue_partition_key=conversation_id):
+        await DBOS.enqueue_workflow_async(TURNS_QUEUE, agent_turn, job)
 
 
 # ---------------------------------------------------------------- request_payment
@@ -264,7 +303,7 @@ async def settle_payment(request_id: str) -> dict[str, Any]:
             return request
         conversation_id = request["conversation_id"]
         if request["status"] == "declined":
-            await emit(conversation_id, "payment_result", request)
+            await report(request)
             return request
         if request["status"] not in ("approved", "charging"):
             return request  # already settled
@@ -272,12 +311,12 @@ async def settle_payment(request_id: str) -> dict[str, Any]:
         started = await begin_charge(request_id)
         if started["outcome"] != "charging":
             result = await load_request(request_id)
-            await emit(conversation_id, "payment_result", result)
+            await report(result)
             return result
 
         await emit(conversation_id, "payment_progress", {"request_id": request_id, "status": "charging"})
         result = await finish(request_id, await _charge(request))
-        await emit(conversation_id, "payment_result", result)
+        await report(result)
         return result
 
 

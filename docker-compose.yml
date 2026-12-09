@@ -73,6 +73,11 @@ services:
     environment:
       <<: *app-env
       EXECUTOR_ID: worker-1
+      # "fake" is the scripted model: free, no key. Any Pydantic AI "provider:model" string uses a real one.
+      MODEL_AGENT: ${MODEL_AGENT:-fake}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      LOGFIRE_TOKEN: ${LOGFIRE_TOKEN:-}
       PAYMENT_REQUEST_TTL_SECONDS: ${PAYMENT_REQUEST_TTL_SECONDS:-86400}
     depends_on:
       ingest: {condition: service_completed_successfully}
@@ -91,6 +96,19 @@ services:
       interval: 2s
       timeout: 2s
       retries: 30
+
+  # The terminal client: `make chat`, `make demo j=payment`. Talks to the API over HTTP only.
+  cli:
+    <<: *app
+    profiles: ["cli"]
+    entrypoint: ["python", "-m", "telco.cli"]
+    environment:
+      API_URL: http://api:8020
+      PROVIDER_BASE_URL: http://provider:8021
+    stdin_open: true
+    tty: true
+    depends_on:
+      api: {condition: service_healthy}
 
   # `make test`. Uses the *_test databases, so it never touches demo data.
   tests:

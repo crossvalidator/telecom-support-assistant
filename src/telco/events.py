@@ -120,3 +120,9 @@ async def read(conversation_id: str, after: str = "0", block_ms: int | None = No
         found = await client().xread({key: after}, block=block_ms, count=100)
         rows = found[0][1] if found else []
     return [{"id": event_id, **fields, "data": json.loads(fields["data"])} for event_id, fields in rows]
+
+
+async def last_id(conversation_id: str) -> str:
+    """The ID of the conversation's newest event, or ``"0"`` if it has none. A reader starting from it sees only what comes next."""
+    rows = await client().xrevrange(stream_key(conversation_id), count=1)
+    return rows[0][0] if rows else "0"

@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse
 from psycopg import AsyncConnection
 from pydantic import BaseModel, Field
 
-from ..observability import logs
+from ..observability import logs, tracing
 from .db import TABLES, Outcome, open_pool, run_idempotent
 from .faults import ENDPOINTS, Fault, FaultInjector
 
@@ -178,4 +178,6 @@ def create_app(dsn: str | None = None) -> FastAPI:
 
 
 logs.configure("provider")
+tracing.configure("provider")
 app = create_app()
+tracing.instrument_app(app)

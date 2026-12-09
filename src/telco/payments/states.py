@@ -60,6 +60,13 @@ def open_request(customer_id: str) -> dict[str, Any] | None:
     )
 
 
+def latest_request(customer_id: str) -> dict[str, Any] | None:
+    """The customer's most recent request, open or closed."""
+    return db.query_one(
+        "SELECT * FROM support.payment_requests WHERE customer_id = %s ORDER BY created_at DESC LIMIT 1", (customer_id,)
+    )
+
+
 def history(request_id: str) -> list[dict[str, Any]]:
     return db.query(
         "SELECT from_status, to_status, actor, workflow_id, detail, at FROM support.payment_request_events "

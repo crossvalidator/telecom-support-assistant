@@ -55,6 +55,11 @@ def bind(**fields: Any) -> Iterator[None]:
         _context.reset(token)
 
 
+def bound() -> dict[str, Any]:
+    """The fields bound in the current task. Tracing stamps the IDs among them on every span."""
+    return _context.get()
+
+
 def configure(process: str, *, log_dir: str | None = None, level: str = "INFO") -> None:
     """Set up the root logger. Safe to call more than once."""
     formatter = JsonFormatter(process)

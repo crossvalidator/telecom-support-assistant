@@ -1,6 +1,6 @@
 # v1 build plan and code design
 
-Status: **proposed, not yet agreed.** The design it builds is
+Status: agreed. Milestones 0 to 4 are built. The design it builds is
 [design-v1.md](design-v1.md).
 
 ## Approach
@@ -25,7 +25,9 @@ src/telco/
   config.py              settings from the environment
   ids.py                 uuid5 helpers
   runtime.py             DBOS config, readable serializer
-  events.py              publish and read a conversation's stream 
+  events.py              publish and read a conversation's stream
+  jobs.py                the jobs that cross between processes, each defined once
+  conversations.py       conversation, turn, message and handoff rows
   clock.py               scenario_now() for business rules
   db.py                  one connection pool; small query helpers
   seed.py                import db.toml into the telecom tables
@@ -44,7 +46,7 @@ src/telco/
     workflows.py         request_payment, settle_payment, sweep_payment_requests
   agent/
     instructions.md      our instructions, each line with its policy source
-    tools.py             the eight tools
+    tools.py             the nine tools, each one saved step
     citations.py         check cited sections against retrieved ones
     turn.py              agent_turn workflow: load history, run, save
     fake_model.py        scripted model for the three journeys
@@ -52,7 +54,7 @@ src/telco/
   api/app.py, schemas.py HTTP and SSE
   worker.py              the only process that runs workflows
   provider_mock/         the fake payment provider: app.py, faults.py, db.py
-  cli.py                 chat, demo, show
+  cli.py                 chat, demo, show, fault
 scripts/judge_policy.py  the judge model check
 logs/                    written at run time, not committed
 tests/                   unit, provider, payments, knowledge, agent, api, failure
@@ -203,20 +205,28 @@ payment provider is here. `telecom.py` is the one module that would change.
 
 **Schema** is one SQL file applied at start. No migration tool in v1.
 
-**The fake model** follows a script per journey, chosen from the
-conversation's first message, so the demos and tests are exact and free.
+**The fake model** answers by rule from what the conversation holds: the
+customer's latest request and the tool results since. It plays the journeys
+the same way every time, so the demos and tests are exact and free. A few
+words make it misbehave on purpose (a model call that dies mid-sentence, a
+tool called for ever, a reference to a section never retrieved) for the
+failure tests.
 
 ## The CLI
 
-Runs inside Compose: `docker compose run --rm cli chat`.
+Runs inside Compose and talks to the API over HTTP only.
 
-- `chat [--conversation ID]`: interactive. Streams the reply, shows tool calls
-  dimmed, and shows a payment request as a prompt: pick a method, approve or
-  decline. Reconnects with the last event ID.
-- `demo account | troubleshoot | payment | payment-return`: plays a journey
-  without typing, for repeatable examples.
-- `show conversation ID | payment ID`: prints the rows that tell its story.
-- `fault ...`: sets a fault on the mock provider.
+- `make chat` (`make chat c=<conversation id>` to return to one): interactive.
+  Streams the reply, shows tool calls dimmed, and shows a payment request as a
+  prompt: pick a method, approve, decline or leave it for later. Reconnects
+  with the last event ID.
+- `make demo j=account | troubleshoot | payment | decline | payment-return`:
+  plays a journey without typing, for repeatable examples. `make reset` first
+  puts the bill back to Overdue.
+- `make show what=conversation id=<id>` or `what=payment`: prints the rows
+  that tell its story.
+- `make fault f="charges.create fail_next=2"`: sets a fault on the mock
+  provider; `make fault f=clear` removes it.
 
 ## Milestones
 
@@ -252,4 +262,15 @@ model to build or test.
 - Explain, agree, then build. Stop after each milestone.
 - The fake model everywhere by default. A paid model call needs an estimate
   and approval first.
-- Commit only when asked.
+- Commit each finished milestone, then stop and ask before the next.
+
+## For the closing document
+
+A document written at the end lists the improvements still open. Noted so far:
+
+- A migration tool, and SQLAlchemy for typed models, in place of the single
+  schema file and plain SQL.
+- Retrieval quality: a reranker over the merged top results, the parent
+  section's introduction alongside a matching sub-section, and the base
+  embedding model against the small one. Each is tried against the retrieval
+  eval, not by feel.

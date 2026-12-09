@@ -62,7 +62,8 @@ async def provider_state(provider) -> dict[str, Any]:
 
 
 async def event_types(conversation_id: str) -> list[str]:
-    return [event["type"] for event in await events.read(conversation_id)]
+    """The payment events of a conversation, in order. (The agent's own turn events are tested in tests/agent.)"""
+    return [event["type"] for event in await events.read(conversation_id) if event["type"].startswith("payment_")]
 
 
 def workflow_row(workflow_id: str) -> dict[str, Any] | None:

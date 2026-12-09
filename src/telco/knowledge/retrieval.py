@@ -63,7 +63,7 @@ def reciprocal_rank_fusion(rankings: list[list[str]], k: int = RRF_K) -> list[tu
 
 def _load(chunk_ids: list[str]) -> dict[str, dict[str, Any]]:
     rows = db.query(
-        "SELECT c.chunk_id, c.document_id, d.title, d.source_url, c.heading_path, c.anchor, c.line_start, c.line_end, c.text "
+        "SELECT c.chunk_id, c.document_id, c.position, d.title, d.source_url, c.heading_path, c.anchor, c.line_start, c.line_end, c.text "
         "FROM support.doc_chunks c JOIN support.documents d USING (document_id) WHERE c.chunk_id = ANY(%s)",
         (chunk_ids,),
     )
@@ -95,6 +95,9 @@ def search_sync(query: str, top_k: int | None = None) -> dict[str, Any]:
         row = rows[chunk_id]
         results.append(
             {
+                # What the model writes to cite this section, as "[S12]". Unique within one document; a second
+                # document would need its own letter.
+                "ref": f"S{row['position']}",
                 "chunk_id": chunk_id,
                 "document": row["title"],
                 "heading_path": row["heading_path"],

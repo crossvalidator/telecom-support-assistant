@@ -1,6 +1,6 @@
 # v1 design note: telecom support assistant
 
-Status: **proposed, not yet agreed.** No code exists.
+Status: agreed. Built through milestone 4 of [plan-v1.md](plan-v1.md).
 
 ## What v1 does
 
@@ -40,11 +40,14 @@ Every message is plain data with a version field.
 | Kind | Message | Fields |
 |---|---|---|
 | Job | `agent_turn` | conversation ID, turn ID, text, origin (`customer` or `system`) |
-| Job | `request_payment` | conversation ID, customer ID, bill ID |
+| Job | `request_payment` | request ID, conversation ID, customer ID, bill ID, time allowed to answer |
 | Job | `settle_payment` | payment request ID |
-| Event | text delta, tool call, tool result, payment request, payment result, step reset, turn end | sequence number, conversation ID, turn ID, attempt |
-| Control signal | payment decision | payment request ID, amount, `approve` or `decline` |
+| Event | turn start, text, tool call, tool result, step reset, payment request, payment progress, payment result, handoff, turn end | sequence number (the stream ID), conversation ID, workflow ID (the turn ID for a turn's events), step, attempt |
+| Control signal | payment decision | payment request ID, amount, `approve` or `decline`, payment method, the conversation the customer is in now |
 | Control signal | cancel turn | turn ID |
+
+Jobs are defined in `jobs.py`, events in `events.py`, and the two control
+signals in `control.py`.
 
 **The queue.** Jobs travel on DBOS queues, which are rows in Postgres; there
 is no separate broker. The API enqueues by writing a row and returns. Workers
@@ -63,7 +66,13 @@ A conversation starts with no customer. The agent asks, then calls
 date of birth, as the policy lists. Code checks the match and writes the
 customer ID on the conversation row. Every other tool reads the customer from
 that row and takes no customer argument, so the model cannot read another
-customer's data. A conversation cannot change customer once set.
+customer's data. A conversation cannot change customer once set. Failed
+attempts are counted on the conversation row; after three, identification is
+closed for that conversation and the customer is transferred to a person.
+
+At the start of each turn the model is told what the row says ("Customer
+identified: yes" with the name, or "no"), so it never has to work identity out
+from the chat.
 
 ## Agent and tools
 
@@ -76,11 +85,19 @@ pasted in.
 | `identify_customer` | binds the conversation to a customer |
 | `get_customer`, `get_lines`, `get_bills`, `get_plans` | read |
 | `search_manual` | read: returns sections with IDs |
-| `get_payment_request` | read: the customer's open request, if any |
+| `get_payment_request` | read: the customer's most recent request and its bill's status |
 | `start_bill_payment` | starts the payment flow for one bill; returns the request or the reason it was refused |
-| `transfer_to_human` | records a handoff row |
+| `transfer_to_human` | records a handoff row and ends the turn with the policy's fixed message |
 
-Limits per turn: model calls, tool calls and wall-clock time.
+Each tool does its work in one saved step. `transfer_to_human` is the one tool
+that ends the turn: its return value is the reply, so the fixed message is
+written by code and the model cannot add to it or reword it.
+
+Limits per turn: model calls, tool calls and wall-clock time. A turn that
+reaches one ends as `stopped`; a cancelled turn ends as `cancelled`. Either
+way the turn saves nothing to the model's history, so the next turn starts
+from the last complete one. What its tools already did (an identification, a
+payment request) is in the database and is found again through the tools.
 
 ## Retrieval
 
@@ -95,8 +112,12 @@ them by reciprocal rank fusion. If the embedding step fails, search returns
 the full-text ranking alone.
 
 **References** are inline links to the exact section of the source document.
-The model writes only a marker; code turns it into the link and rejects a
-reply that cites a section the search did not return.
+The model writes only a marker; code turns it into the link and sends back a
+reply that cites a section the search did not return. A reply that cites
+nothing after a search found sections is sent back once: the model may then
+cite, or say the manual does not cover the question. Code cannot tell which is
+right, so the second reply stands, and the v2 evals measure how often a real
+model gets it right.
 
 Details are in [plan-v1.md](plan-v1.md).
 
@@ -138,8 +159,16 @@ amount or decides that a bill is paid.
    request ID, sets the bill to Paid, then reads the bill back and confirms
    Paid. For a decline it only reports the outcome.
 6. The workflow publishes a payment result event, which the CLI prints, and
-   starts a `system` turn carrying the verified outcome so the agent can
-   explain it to the customer.
+   starts a `system` turn so the agent can explain the outcome to the
+   customer. The turn's text carries no outcome. It tells the agent to call
+   `get_payment_request`, which reads the request and the bill from the
+   database. A customer who types the same words gets the true state read
+   back, not a payment.
+
+The system turn goes on the same queue as the customer's own messages, so it
+waits its place in the conversation. A request that expires unanswered gets no
+agent turn: the customer has gone, and the next conversation finds the state
+through the tools.
 
 ### States of a payment request
 
@@ -210,7 +239,9 @@ retry or a replay after a crash produces the same key.
 | Provider charge | Idempotency key from the request ID; lookup by the same key |
 | Bill to Paid | Conditional update, in one transaction with the request's state |
 | `identify_customer` | Sets the customer only if unset; attempts are capped |
-| `transfer_to_human` | Handoff row unique per turn and tool call |
+| `transfer_to_human` | Handoff ID from the turn ID: one handoff per turn |
+| Payment outcome turn | Turn ID from the request ID |
+| Cancel turn | Signal key from the turn ID |
 | Read tools, `search_manual` | No side effects |
 | Events | Sequence number; duplicates dropped |
 
@@ -245,7 +276,11 @@ The charge is one call with no separate hold, so there is little to undo.
 | Worker dies mid-charge | Resumes on restart; the key prevents a second charge |
 | Decision sent twice | Second is ignored |
 | No decision before expiry | Request expires, bill back to Overdue |
-| Customer leaves after step 2 or 4 | The request row keeps its state; a later conversation finds it after identification and continues |
+| Customer leaves after step 2 or 4 | The request row keeps its state; a later conversation finds it after identification and continues. The decision names the conversation the customer is in now, and the outcome is reported there |
+| Worker dies mid-turn | The turn resumes on restart. Saved model and tool answers are read back, so no tool runs twice and no second payment request is made |
+| Model call fails part-way through a reply | Retried, capped. Watchers are told to discard the half reply |
+| Customer's message posted twice | One turn |
+| Message posted while no worker is running | Accepted and queued; answered when a worker returns |
 
 ## How the policy is carried out
 
@@ -262,7 +297,7 @@ where it is enforced changes.
 | Confirm Paid before telling the customer | Code: the settle workflow reads the bill back |
 | No information beyond tools and documents; no subjective advice | Instructions, plus the citation check |
 | Deny requests against policy; transfer only when out of scope | Instructions, plus `transfer_to_human` |
-| The fixed transfer message | Code: `transfer_to_human` emits it |
+| The fixed transfer message | Code: `transfer_to_human` ends the turn with it |
 | Suspension, refuelling, plan change, roaming actions | Not in v1: transferred to a human |
 | One tool call at a time | Code: the agent runs tool calls one after another |
 | No reply alongside a tool call | Dropped: a rule of the benchmark's test harness, not of the business |
@@ -334,7 +369,21 @@ to a human.
 
 To revisit when v3 is planned.
 
-- The API has no authentication; anyone with a conversation ID can read it.
+- The API has no authentication; anyone with a conversation ID can read it,
+  and anyone with a payment request ID can answer it.
+- Traces and events hold what the customer said and what the tools returned.
+  They stay on this machine unless a Logfire token is set. A production
+  version would redact them.
+- The working instructions in `agent/instructions.md` are a short draft. The
+  next milestone replaces them with instructions written from the policy.
+- The scripted model plays the journeys by keyword. It checks the code around
+  the model, not a model's judgement; that is what the v2 evals are for.
+- A turn that is stopped or cancelled is not added to the model's history, so
+  the model does not see that message again.
+- A failed identification may be counted twice if the worker dies inside that
+  step. It errs on the safe side.
+- The schema is one SQL file with `ADD COLUMN IF NOT EXISTS` for later
+  columns. A production version would use a migration tool.
 - Identification by phone number alone is weak. It is what the policy says.
 - Redis streams are not trimmed.
 

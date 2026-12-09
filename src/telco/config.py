@@ -16,6 +16,8 @@ class Settings:
     data_dir: str = str(Path(__file__).resolve().parents[2] / "data")
     sql_dir: str = str(Path(__file__).resolve().parents[2] / "sql")
 
+    # Where the CLI finds the API.
+    api_url: str = "http://localhost:8020"
     provider_base_url: str = "http://localhost:8021"
     provider_http_timeout_seconds: float = 5.0
 
@@ -44,6 +46,23 @@ class Settings:
     search_top_k: int = 4
     # With no word in common, a query whose closest section is less similar than this gets no results.
     search_min_similarity: float = 0.6
+
+    # The agent's model: any Pydantic AI "provider:model" string, or "fake" for the scripted model (free, no key).
+    model_agent: str = "fake"
+    # One model call may take this long before it is abandoned and retried.
+    model_timeout_seconds: float = 60.0
+    # Agent turns one worker runs at once. A conversation never runs two at a time, whatever this is.
+    turns_concurrency: int = 20
+    # What one turn may use. Reaching a limit ends the turn as "stopped".
+    turn_max_model_calls: int = 12
+    turn_max_tool_calls: int = 12
+    turn_max_seconds: float = 120.0
+    # Times a reply may be sent back to the model because its references did not check out.
+    reply_max_retries: int = 2
+    # Failed identification attempts allowed in one conversation.
+    identify_max_failures: int = 3
+    # The scripted model waits this long before answering a message containing "slow". For failure tests.
+    fake_slow_seconds: float = 0.0
 
     # The policy's "current time". Business rules use it; see clock.py.
     scenario_now: str = "2025-02-25T12:08:00-05:00"
