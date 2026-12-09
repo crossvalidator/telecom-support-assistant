@@ -75,7 +75,7 @@ DEMOS: dict[str, list[tuple[str, str]]] = {
         ("say", "My phone number is 555-123-2002"),
         ("say", "I can see signal bars, and Airplane Mode is off."),
         ("say", "Mobile data is switched on in settings, and Data Saver is off."),
-        ("say", "I restarted the phone and it still does not work."),
+        ("say", "I restarted the phone and mobile data still does not work."),
     ],
     "interrupt": [
         ("interrupt", "I'm C1001. Tell me about all my lines and all my bills in full detail."),
