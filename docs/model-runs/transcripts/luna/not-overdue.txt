@@ -1,9 +1,0 @@
-conversation 11f82cd6-d524-4e7b-bc6e-8ec828b0dbf0
-you I'm C1001 and I want to pay my bill
-  -> identify_customer(customer_id='C1001')
-  <- identified
-  -> get_bills()
-  <- found
-assistant Your February bill (B1002) is **$150.00**, due February 19. It’s currently marked **Issued**, not **Overdue**, so I can’t send a payment request for it.
-
-See the rows behind this: show conversation 11f82cd6-d524-4e7b-bc6e-8ec828b0dbf0
