@@ -21,7 +21,7 @@ search:    ## search the manual, e.g. make search q="my internet is slow abroad"
 chat:      ## talk to the assistant; make chat c=<conversation id> returns to an earlier conversation
 	docker compose --profile cli run --rm cli chat $(if $(c),--conversation $(c))
 
-demo:      ## play a journey without typing: make demo j=account | troubleshoot | payment | decline | payment-return
+demo:      ## play a journey without typing: make demo j=account | troubleshoot | payment | decline | payment-return | card-declined | wrong-identity | not-overdue | other-customer | transfer | troubleshoot-long | interrupt
 	docker compose --profile cli run --rm cli demo $(j)
 
 show:      ## the rows behind a conversation or a payment: make show what=conversation id=<id>

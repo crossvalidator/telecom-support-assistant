@@ -43,7 +43,8 @@ BORN = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 NAME = re.compile(r"\b(?:[Ii] am|[Ii]'m|[Mm]y name is|[Tt]his is)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)")
 
 INTENTS = [
-    ("human", r"\b(human|real person|representative|supervisor)\b"),
+    # Asking for a person, or for an action this version does not offer: both end in a transfer.
+    ("human", r"\b(human|real person|representative|supervisor|change the plan|change my plan|lift the suspension|refuel|enable roaming)\b"),
     ("profile", r"\b(my account|my profile|my address|email on file|payment methods?)\b"),
     ("pay", r"\b(pay|payment|overdue|settle)\b"),
     ("plans", r"\b(plans on offer|what plans|other plans|available plans)\b"),

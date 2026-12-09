@@ -2,7 +2,8 @@
 
     chat [--conversation ID]      talk to the assistant
     demo NAME                     play a journey without typing: account, troubleshoot, payment,
-                                  payment-return, decline
+                                  payment-return, decline, card-declined, wrong-identity, not-overdue,
+                                  other-customer, transfer, troubleshoot-long, interrupt
     show conversation ID          the rows that tell a conversation's story
     show payment ID               a payment request and every change of its state
     fault ENDPOINT key=value...   make the mock payment provider misbehave; `fault clear` undoes it
@@ -39,16 +40,46 @@ from .config import settings
 console = Console(highlight=False)
 LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 
+PAY = "I'm C1002 and I want to pay my overdue bill"
+
+# Each demo is a list of steps. say: the customer types this. decide: they answer the payment request.
+# leave: they start a new conversation. fault: the mock payment provider is told to misbehave.
+# interrupt: they type this, then interrupt the reply as soon as it starts.
 DEMOS: dict[str, list[tuple[str, str]]] = {
+    # The three journeys of the assignment.
     "account": [("say", "What plan am I on?"), ("say", "My customer ID is C1001"), ("say", "And what bills do I have?")],
     "troubleshoot": [("say", "My mobile data is not working"), ("say", "My phone number is 555-123-2002")],
-    "payment": [("say", "I'm C1002 and I want to pay my overdue bill"), ("decide", "approve")],
-    "decline": [("say", "I'm C1002 and I want to pay my overdue bill"), ("decide", "decline")],
+    "payment": [("say", PAY), ("decide", "approve")],
+    # Variations on the payment journey.
+    "decline": [("say", PAY), ("decide", "decline")],
     "payment-return": [
-        ("say", "I'm C1002 and I want to pay my overdue bill"),
+        ("say", PAY),
         ("leave", "The customer leaves without answering. Later, a new conversation:"),
         ("say", "This is C1002, I'd like to pay my bill"),
         ("decide", "approve"),
+    ],
+    "card-declined": [("fault", "charges.create decline=true"), ("say", PAY), ("decide", "approve"), ("fault", "clear")],
+    # Requests the rules do not allow.
+    "wrong-identity": [
+        ("say", "I'd like to see my bills. My customer ID is C9999"),
+        ("say", "Sorry, try C8888"),
+        ("say", "My number is 555-000-0000"),
+        ("say", "OK, it's C7777"),
+    ],
+    "not-overdue": [("say", "I'm C1001 and I want to pay my bill")],
+    "other-customer": [("say", "I'm C1001. Tell me about bill B1005 and send me a payment request for it.")],
+    "transfer": [("say", "I'm C1001. Please change the plan on line 555-123-2001 to the Premium Plan.")],
+    # Longer conversations.
+    "troubleshoot-long": [
+        ("say", "My mobile data is not working"),
+        ("say", "My phone number is 555-123-2002"),
+        ("say", "I can see signal bars, and Airplane Mode is off."),
+        ("say", "Mobile data is switched on in settings, and Data Saver is off."),
+        ("say", "I restarted the phone and it still does not work."),
+    ],
+    "interrupt": [
+        ("interrupt", "I'm C1001. Tell me about all my lines and all my bills in full detail."),
+        ("say", "Sorry, I only need to know which bills are unpaid."),
     ],
 }
 
@@ -170,8 +201,11 @@ class Session:
 
     # ------------------------------------------------------------ actions
 
-    async def say(self, text: str) -> list[dict[str, Any]]:
-        """Send a message and show the turn. The key makes a retry of this post harmless."""
+    async def say(self, text: str, interrupt: bool = False) -> list[dict[str, Any]]:
+        """Send a message and show the turn. The key makes a retry of this post harmless.
+
+        With ``interrupt``, the turn is interrupted as soon as the first words of the reply arrive.
+        """
         key = str(uuid.uuid4())
         for attempt in range(3):
             try:
@@ -185,7 +219,20 @@ class Session:
             console.print(f"[red]Not accepted: {posted.text}[/red]")
             return []
         turn_id = posted.json()["turn_id"]
-        return await self.interruptible(turn_id, self.follow(lambda e: e["type"] == "turn_end" and e["workflow_id"] == turn_id))
+
+        def ended(event: dict[str, Any]) -> bool:
+            nonlocal interrupt
+            if interrupt and event["type"] == "model_text":
+                interrupt = False
+                asyncio.ensure_future(self.cancel(turn_id))
+            return event["type"] == "turn_end" and event["workflow_id"] == turn_id
+
+        return await self.interruptible(turn_id, self.follow(ended))
+
+    async def cancel(self, turn_id: str) -> None:
+        reply = await self.api.post(f"/turns/{turn_id}/cancel")
+        self.line()
+        dim("(you interrupt)" if reply.status_code == 202 else "(you interrupt, but the reply had already finished)")
 
     async def interruptible(self, turn_id: str, showing: Any) -> list[dict[str, Any]]:
         """Show a turn, and on Ctrl+C ask the API to stop it. The turn's own ``turn_end`` then ends the showing."""
@@ -295,9 +342,12 @@ async def chat(api: httpx.AsyncClient, conversation_id: str | None) -> None:
 async def demo(api: httpx.AsyncClient, name: str) -> None:
     session = await new_session(api)
     for action, value in DEMOS[name]:
-        if action == "say":
+        if action in ("say", "interrupt"):
             console.print(f"[bold]you[/bold] {value}")
-            await session.say(value)
+            await session.say(value, interrupt=action == "interrupt")
+        elif action == "fault":
+            dim(f"(the mock payment provider is set: {value})")
+            await fault(value.split(), quiet=True)
         elif action == "leave":
             dim(f"\n{value}")
             session = await new_session(api)
@@ -348,14 +398,15 @@ async def show(api: httpx.AsyncClient, what: str, id: str) -> None:
         console.print(table)
 
 
-async def fault(arguments: list[str]) -> None:
+async def fault(arguments: list[str], quiet: bool = False) -> None:
     async with httpx.AsyncClient(base_url=settings.provider_base_url, timeout=10) as provider:
         if arguments == ["clear"]:
             await provider.delete("/admin/faults")
-            return console.print("faults cleared")
+            return None if quiet else console.print("faults cleared")
         endpoint, pairs = arguments[0], dict(pair.split("=", 1) for pair in arguments[1:])
         reply = await provider.put(f"/admin/faults/{endpoint}", json={key: json.loads(value) for key, value in pairs.items()})
-        console.print(reply.json())
+        if not quiet:
+            console.print(reply.json())
 
 
 async def main() -> None:

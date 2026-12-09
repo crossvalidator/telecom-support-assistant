@@ -334,6 +334,34 @@ Every rule the policy gives the model is also checked in code:
 | One tool call at a time | The agent runs tool calls one after another |
 | No information beyond tools and documents | A reply may only cite manual sections a search returned |
 
+### Tool calls run one at a time, but the model is not forced to ask for one at a time
+
+Two different things, decided separately.
+
+**In code, tools run one after another.** This is a setting we chose on the
+agent, not something DBOS enforces. DBOS numbers a workflow's steps in the
+order they start, and after a crash it matches each step to its saved result
+by that number. Two tools running at the same moment would start their steps
+in an order that depends on timing, so a replay could hand one tool the
+other's saved result. Running them in sequence fixes the order. Our tools
+take milliseconds, so it costs almost nothing. The alternative, each tool in
+its own child workflow, allows true parallelism at the price of more moving
+parts; it was not worth it here.
+
+**The model may still ask for two tools in one answer.** A provider setting
+can forbid that, and we leave it off:
+
+- Nothing unsafe follows. The calls run in order and each tool makes its own
+  checks.
+- It saves money. Two lookups in one answer is one model call instead of two,
+  and each extra call re-sends the conversation.
+- The setting is not honoured by every provider, so it could not be relied on.
+
+The policy's line "one tool call at a time" is in the instructions word for
+word, so models are asked to follow it. Which models do is something the
+evals record. The cost of our choice: when a model asks for two tools at
+once, it chose the second without seeing the first's result.
+
 The model has initiative, not authority: it decides when to take a step, and
 code decides whether the step is allowed.
 
