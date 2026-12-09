@@ -85,19 +85,16 @@ load the conversation's saved messages (a step), run the agent, save the new
 messages (a step). A conversation can then last days without anything
 running.
 
-**One turn at a time per conversation.** The turn's first step claims the
-conversation with a conditional update and releases it at the end. A turn
-that finds it claimed waits, with a deadline. A partitioned DBOS queue would
-do this for us; whether 3.7.0 has one is checked in milestone 0.
+**One turn at a time per conversation.** The queue for turns is partitioned
+by conversation ID with a limit of one per partition. DBOS then starts a
+conversation's next turn only when its current one has finished.
 
-**Tool calls: open, see the discussion.** DBOS replays a workflow by step
-number, so tools that run in parallel inside one workflow can be matched to
-the wrong saved result after a crash. Proposed: the agent runs one tool call
-at a time, which removes the problem and matches the policy's own rule. Each
-tool is then one plain step in the turn's workflow, and `start_bill_payment`
-starts the request workflow as a direct child. The fallback, if the pinned
-Pydantic AI cannot be held to one tool at a time, is its supported setting
-that wraps every tool call in a child workflow.
+**Tools run one at a time, as plain steps.** DBOS replays a workflow by step
+number, so tools that run in parallel inside one workflow could be matched to
+the wrong saved result after a crash. The agent runs one tool call at a time,
+which removes the problem and is also the policy's own rule. Each tool is one
+step in the turn's workflow, and `start_bill_payment` starts the request
+workflow as a direct child.
 
 **Streaming.** The model-call step publishes text deltas to the Redis stream.
 A retried step first publishes `step_reset`, so the CLI discards the failed

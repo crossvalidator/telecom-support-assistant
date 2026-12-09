@@ -325,8 +325,10 @@ To revisit when v3 is planned.
 - Identification by phone number alone is weak. It is what the policy says.
 - Redis streams are not trimmed.
 
-## To confirm in the first build step
+## Confirmed in the first build step
 
-- The local embedding model builds into the image on Apple Silicon and x86.
-- Whether DBOS 3.7.0 has a partitioned queue, for one turn at a time per
-  conversation.
+- The local embedding model builds into the image and runs with no network,
+  on Apple Silicon and on x86.
+- DBOS 3.7.0 has partitioned queues. The turn queue is partitioned by
+  conversation with a limit of one, so a conversation runs one turn at a time.
+- Pydantic AI 2.79.0 can run tool calls one after another.

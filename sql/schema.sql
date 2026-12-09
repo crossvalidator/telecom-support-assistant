@@ -1,0 +1,201 @@
+-- Every table in the platform database. Each statement is safe to run again.
+
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- ------------------------------------------------------------------ telecom
+-- The provider's own records, imported from data/db.toml. In production these
+-- would live in the customer and billing systems, behind their own services.
+CREATE SCHEMA IF NOT EXISTS telecom;
+
+CREATE TABLE IF NOT EXISTS telecom.plans (
+    plan_id                     text PRIMARY KEY,
+    name                        text NOT NULL,
+    data_limit_gb               numeric(8,2) NOT NULL,
+    price_per_month             numeric(10,2) NOT NULL,
+    data_refueling_price_per_gb numeric(10,2) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS telecom.devices (
+    device_id               text PRIMARY KEY,
+    device_type             text NOT NULL,
+    model                   text NOT NULL,
+    imei                    text,
+    is_esim_capable         boolean NOT NULL,
+    activated               boolean NOT NULL,
+    activation_date         timestamp,
+    last_esim_transfer_date timestamp
+);
+
+CREATE TABLE IF NOT EXISTS telecom.customers (
+    customer_id                    text PRIMARY KEY,
+    full_name                      text NOT NULL,
+    date_of_birth                  date NOT NULL,
+    email                          text NOT NULL,
+    phone_number                   text NOT NULL,
+    account_status                 text NOT NULL CHECK (account_status IN ('Active', 'Suspended', 'Pending Verification', 'Closed')),
+    created_at                     timestamp NOT NULL,
+    last_extension_date            date,
+    goodwill_credit_used_this_year numeric(10,2) NOT NULL DEFAULT 0,
+    street                         text,
+    city                           text,
+    state                          text,
+    zip_code                       text
+);
+
+CREATE TABLE IF NOT EXISTS telecom.payment_methods (
+    payment_method_id     text PRIMARY KEY,
+    customer_id           text NOT NULL REFERENCES telecom.customers,
+    method_type           text NOT NULL,
+    account_number_last_4 text NOT NULL,
+    expiration_date       text NOT NULL  -- MM/YYYY, as in the source data
+);
+
+CREATE TABLE IF NOT EXISTS telecom.lines (
+    line_id                   text PRIMARY KEY,
+    customer_id               text NOT NULL REFERENCES telecom.customers,
+    phone_number              text NOT NULL UNIQUE,
+    status                    text NOT NULL CHECK (status IN ('Active', 'Suspended', 'Pending Activation', 'Closed')),
+    plan_id                   text NOT NULL REFERENCES telecom.plans,
+    device_id                 text REFERENCES telecom.devices,
+    data_used_gb              numeric(8,2) NOT NULL,
+    data_refueling_gb         numeric(8,2) NOT NULL,
+    roaming_enabled           boolean NOT NULL,
+    contract_end_date         date,
+    last_plan_change_date     date,
+    last_sim_replacement_date date,
+    suspension_start_date     date
+);
+
+CREATE TABLE IF NOT EXISTS telecom.bills (
+    bill_id      text PRIMARY KEY,
+    customer_id  text NOT NULL REFERENCES telecom.customers,
+    period_start date NOT NULL,
+    period_end   date NOT NULL,
+    issue_date   date NOT NULL,
+    total_due    numeric(10,2) NOT NULL,
+    due_date     date NOT NULL,
+    status       text NOT NULL CHECK (status IN ('Draft', 'Issued', 'Paid', 'Overdue', 'Awaiting Payment', 'Disputed'))
+);
+
+CREATE TABLE IF NOT EXISTS telecom.bill_items (
+    bill_id     text NOT NULL REFERENCES telecom.bills,
+    position    integer NOT NULL,
+    description text NOT NULL,
+    amount      numeric(10,2) NOT NULL,
+    date        date NOT NULL,
+    item_type   text NOT NULL,
+    PRIMARY KEY (bill_id, position)
+);
+
+-- ------------------------------------------------------------------ support
+-- What the assistant itself records.
+CREATE SCHEMA IF NOT EXISTS support;
+
+CREATE TABLE IF NOT EXISTS support.conversations (
+    conversation_id   uuid PRIMARY KEY,
+    -- Null until the customer has been identified. Set once, by code, never changed.
+    customer_id       text REFERENCES telecom.customers,
+    identify_failures integer NOT NULL DEFAULT 0,
+    created_at        timestamptz NOT NULL DEFAULT now()
+);
+
+-- One row per piece of work the agent does. turn_id is also the DBOS workflow ID.
+CREATE TABLE IF NOT EXISTS support.turns (
+    turn_id         uuid PRIMARY KEY,
+    conversation_id uuid NOT NULL REFERENCES support.conversations,
+    origin          text NOT NULL CHECK (origin IN ('customer', 'system')),
+    idempotency_key text NOT NULL,
+    request_hash    text NOT NULL,
+    text            text NOT NULL,
+    status          text NOT NULL DEFAULT 'queued'
+                    CHECK (status IN ('queued', 'running', 'completed', 'stopped', 'cancelled', 'failed')),
+    reason          text,
+    reply           text,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    finished_at     timestamptz,
+    -- The same message posted twice is one turn.
+    UNIQUE (conversation_id, idempotency_key)
+);
+
+-- The model's view of the conversation: the messages each finished turn added.
+CREATE TABLE IF NOT EXISTS support.messages (
+    turn_id         uuid PRIMARY KEY REFERENCES support.turns,
+    conversation_id uuid NOT NULL REFERENCES support.conversations,
+    messages        jsonb NOT NULL,
+    created_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS messages_by_conversation ON support.messages (conversation_id, created_at);
+
+CREATE TABLE IF NOT EXISTS support.payment_requests (
+    request_id         uuid PRIMARY KEY,
+    customer_id        text NOT NULL REFERENCES telecom.customers,
+    bill_id            text NOT NULL REFERENCES telecom.bills,
+    conversation_id    uuid REFERENCES support.conversations,
+    amount_cents       integer NOT NULL CHECK (amount_cents > 0),
+    status             text NOT NULL
+                       CHECK (status IN ('awaiting_approval', 'approved', 'charging', 'paid',
+                                         'declined', 'expired', 'failed', 'needs_attention')),
+    payment_method_id  text REFERENCES telecom.payment_methods,
+    provider_charge_id text,
+    reason             text,
+    created_at         timestamptz NOT NULL DEFAULT now(),
+    updated_at         timestamptz NOT NULL DEFAULT now(),
+    expires_at         timestamptz NOT NULL
+);
+-- The policy's rule, held by the database: a customer has at most one request that is still open.
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_request_per_customer ON support.payment_requests (customer_id)
+    WHERE status IN ('awaiting_approval', 'approved', 'charging', 'needs_attention');
+
+-- Append-only: every change of a request's state, with who caused it.
+CREATE TABLE IF NOT EXISTS support.payment_request_events (
+    event_id    bigserial PRIMARY KEY,
+    request_id  uuid NOT NULL REFERENCES support.payment_requests,
+    from_status text,
+    to_status   text NOT NULL,
+    actor       text NOT NULL,
+    workflow_id text,
+    detail      jsonb NOT NULL DEFAULT '{}',
+    at          timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS payment_request_events_by_request ON support.payment_request_events (request_id, event_id);
+
+CREATE TABLE IF NOT EXISTS support.handoffs (
+    handoff_id      uuid PRIMARY KEY,
+    conversation_id uuid NOT NULL REFERENCES support.conversations,
+    turn_id         uuid REFERENCES support.turns,
+    customer_id     text REFERENCES telecom.customers,
+    reason          text NOT NULL,
+    created_at      timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS support.documents (
+    document_id  text PRIMARY KEY,
+    title        text NOT NULL,
+    source_url   text NOT NULL,
+    content_hash text NOT NULL,
+    ingested_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- array_to_string is not marked immutable in Postgres, and a generated column needs a function that is.
+CREATE OR REPLACE FUNCTION immutable_array_to_string(text[], text) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$ SELECT array_to_string($1, $2) $$;
+
+CREATE TABLE IF NOT EXISTS support.doc_chunks (
+    chunk_id        text PRIMARY KEY,
+    document_id     text NOT NULL REFERENCES support.documents ON DELETE CASCADE,
+    position        integer NOT NULL,
+    heading_path    text[] NOT NULL,
+    anchor          text NOT NULL,
+    line_start      integer NOT NULL,
+    line_end        integer NOT NULL,
+    text            text NOT NULL,
+    text_hash       text NOT NULL,
+    embedding       vector(384),
+    embedding_model text,
+    -- Headings count for more than body text in full-text ranking.
+    tsv             tsvector GENERATED ALWAYS AS (
+                        setweight(to_tsvector('english', immutable_array_to_string(heading_path, ' ')), 'A')
+                        || setweight(to_tsvector('english', text), 'B')
+                    ) STORED
+);
+CREATE INDEX IF NOT EXISTS doc_chunks_tsv ON support.doc_chunks USING gin (tsv);

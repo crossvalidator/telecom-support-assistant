@@ -1,0 +1,59 @@
+name: telco
+
+x-app: &app
+  build: .
+  image: telco-app
+  environment: &app-env
+    DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/platform
+    REDIS_URL: redis://redis:6379/0
+    SCENARIO_NOW: ${SCENARIO_NOW:-2025-02-25T12:08:00-05:00}
+    LOG_DIR: /app/logs
+  volumes: ["./logs:/app/logs"]
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.0-pg16
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports: ["${POSTGRES_PORT:-5450}:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/init-databases.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d platform"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports: ["${REDIS_PORT:-6395}:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # Runs once and exits: creates the tables and imports data/db.toml.
+  seed:
+    <<: *app
+    command: python -m telco.seed
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  # `make test`. Uses the *_test databases, so it never touches demo data.
+  tests:
+    <<: *app
+    profiles: ["test"]
+    command: pytest -q
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/platform_test
+      REDIS_URL: redis://redis:6379/1
+      LOG_DIR: ""
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+volumes:
+  pgdata:
