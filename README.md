@@ -12,7 +12,7 @@ and the build plan, with milestones, in [docs/plan-v1.md](docs/plan-v1.md).
 Needs only Docker.
 
 ```bash
-make up      # build the image, start Postgres and Redis, import the seed data
+make up      # build the image and start Postgres, Redis, the mock payment provider, the worker and the API
 make test    # all tests, inside the image
 make down
 ```

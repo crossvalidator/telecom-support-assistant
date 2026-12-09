@@ -19,6 +19,25 @@ class Settings:
     provider_base_url: str = "http://localhost:8021"
     provider_http_timeout_seconds: float = 5.0
 
+    # Recovery finds a dead worker's workflows by this ID, so it must be the same after a restart.
+    executor_id: str = "worker-1"
+
+    # How long a customer has to approve or decline a payment request (real time).
+    payment_request_ttl_seconds: float = 86400.0
+    # Payment workflows allowed to run at once, across all workers.
+    payments_concurrency: int = 10
+    # A provider call is tried this many times, this far apart, the pause growing each time.
+    step_max_attempts: int = 4
+    step_retry_interval_seconds: float = 1.0
+    step_backoff_rate: float = 2.0
+    # If the provider cannot be reached at all, the charge is tried again in a later round.
+    charge_rounds: int = 3
+    charge_round_wait_seconds: float = 30.0
+    # How often expired requests are closed and stranded approvals picked up (cron).
+    sweep_schedule: str = "* * * * *"
+    # An approved request with no charge started after this long is picked up by the sweep.
+    stranded_after_seconds: float = 30.0
+
     # The policy's "current time". Business rules use it; see clock.py.
     scenario_now: str = "2025-02-25T12:08:00-05:00"
 

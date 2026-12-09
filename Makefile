@@ -1,8 +1,7 @@
-.PHONY: up down test reset psql
+.PHONY: up down test reset psql logs kill-worker start-worker
 
-up:        ## build the image, start Postgres, Redis and the mock payment provider, import the seed data
-	docker compose up -d --build --wait postgres redis provider
-	docker compose run --rm seed
+up:        ## build the image and start everything: Postgres, Redis, the mock payment provider, the worker, the API
+	docker compose up -d --build --wait postgres redis provider worker api
 
 down:      ## stop everything (add -v by hand to also delete the data)
 	docker compose down
@@ -15,3 +14,12 @@ reset:     ## put the telecom data back to its seed values and empty the assista
 
 psql:      ## a SQL prompt on the platform database
 	docker compose exec postgres psql -U postgres -d platform
+
+logs:      ## follow the JSON logs of every process
+	tail -f logs/*.jsonl
+
+kill-worker:   ## kill the worker with no warning (SIGKILL), as a crash would
+	docker compose kill -s SIGKILL worker
+
+start-worker:  ## start the worker again; it picks up whatever it left unfinished
+	docker compose start worker

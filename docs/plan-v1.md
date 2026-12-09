@@ -41,7 +41,7 @@ src/telco/
   payments/
     states.py            the state machine: allowed moves, one function to move
     provider.py          HTTP client for the payment provider
-    workflows.py         request_payment, charge_payment, expire_requests
+    workflows.py         request_payment, settle_payment, sweep_payment_requests
   agent/
     instructions.md      our instructions, each line with its policy source
     tools.py             the eight tools

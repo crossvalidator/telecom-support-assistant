@@ -57,3 +57,38 @@ async def provider(provider_process):
         await client.post("/admin/reset")
         yield client
         await client.delete("/admin/faults")
+
+
+@pytest.fixture(scope="session")
+def stack(schema, provider_process):
+    """The provider, one worker and the API, as real processes, shared by the whole test run."""
+    harness.reset_platform()
+    workers = harness.Workers()
+    workers.start()
+    api, api_url = harness.start_api()
+    yield {"workers": workers, "api_url": api_url}
+    api.stop()
+    workers.stop_all()
+
+
+@pytest.fixture
+def workers(stack):
+    return stack["workers"]
+
+
+@pytest.fixture
+def control(stack, seeded):
+    """The API's own way to enqueue jobs and record decisions, on freshly seeded data."""
+    from telco.config import settings
+    from telco.control import Control
+
+    control = Control(settings)
+    yield control
+    control.close()
+
+
+@pytest.fixture
+async def api(stack, seeded):
+    """HTTP client for the API, on freshly seeded data."""
+    async with httpx.AsyncClient(base_url=stack["api_url"], timeout=30) as client:
+        yield client

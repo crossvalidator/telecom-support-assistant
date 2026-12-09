@@ -58,6 +58,32 @@ services:
       timeout: 2s
       retries: 30
 
+  # The only process that runs workflows.
+  worker:
+    <<: *app
+    command: python -m telco.worker
+    environment:
+      <<: *app-env
+      EXECUTOR_ID: worker-1
+      PAYMENT_REQUEST_TTL_SECONDS: ${PAYMENT_REQUEST_TTL_SECONDS:-86400}
+    depends_on:
+      seed: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      provider: {condition: service_healthy}
+
+  # Accepts requests and writes rows. Never runs a workflow, never calls a model.
+  api:
+    <<: *app
+    command: uvicorn telco.api.app:app --host 0.0.0.0 --port 8020 --log-level warning
+    ports: ["${API_PORT:-8020}:8020"]
+    depends_on:
+      worker: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8020/health')"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
   # `make test`. Uses the *_test databases, so it never touches demo data.
   tests:
     <<: *app

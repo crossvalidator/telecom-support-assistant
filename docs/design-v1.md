@@ -41,7 +41,7 @@ Every message is plain data with a version field.
 |---|---|---|
 | Job | `agent_turn` | conversation ID, turn ID, text, origin (`customer` or `system`) |
 | Job | `request_payment` | conversation ID, customer ID, bill ID |
-| Job | `charge_payment` | payment request ID |
+| Job | `settle_payment` | payment request ID |
 | Event | text delta, tool call, tool result, payment request, payment result, step reset, turn end | sequence number, conversation ID, turn ID, attempt |
 | Control signal | payment decision | payment request ID, amount, `approve` or `decline` |
 | Control signal | cancel turn | turn ID |
@@ -131,11 +131,12 @@ amount or decides that a bill is paid.
    from the event, not from the model's words.
 4. The customer approves (choosing a payment method on file) or declines in
    the CLI. The API stores the decision against the request ID and amount and
-   enqueues the charge workflow. Its ID is derived from the request ID, so a
+   enqueues the settle workflow. Its ID is derived from the request ID, so a
    repeated decision starts nothing new.
-5. The charge workflow calls the provider with an idempotency key derived
-   from the request ID, sets the bill to Paid, then reads the bill back and
-   confirms Paid.
+5. The settle workflow re-checks that the bill is still waiting for exactly
+   this amount, calls the provider with an idempotency key derived from the
+   request ID, sets the bill to Paid, then reads the bill back and confirms
+   Paid. For a decline it only reports the outcome.
 6. The workflow publishes a payment result event, which the CLI prints, and
    starts a `system` turn carrying the verified outcome so the agent can
    explain it to the customer.
@@ -148,10 +149,13 @@ stateDiagram-v2
   awaiting_approval --> approved: customer approves
   awaiting_approval --> declined: customer declines
   awaiting_approval --> expired: no decision in time
-  approved --> charging: charge workflow starts
+  approved --> charging: settle workflow starts
+  approved --> failed: bill changed since the request
   charging --> paid: provider charged, bill read back as Paid
-  charging --> failed: card declined
+  charging --> failed: card declined, or provider never saw the charge
   charging --> needs_attention: outcome unknown
+  needs_attention --> paid: a person confirmed the charge
+  needs_attention --> failed: a person confirmed no charge
   declined --> [*]
   expired --> [*]
   failed --> [*]
@@ -186,7 +190,9 @@ returns the open request instead of creating another.
 |---|---|---|
 | Customer decision | `PAYMENT_REQUEST_TTL`, default 24 hours | A scheduled sweep marks it `expired`. The decision endpoint also checks the time, so a late approval is refused even before the sweep runs |
 | One provider call | a few seconds | Retried with the same key, capped attempts |
-| Provider retries used up | | Lookup by key; if that also fails, `needs_attention` |
+| Provider retries used up | | Lookup by key, then a later round with the same key, capped rounds |
+| Rounds used up | | Provider says it never saw the charge: `failed`, nothing was charged. Provider could not be asked: `needs_attention` |
+| Approval recorded but its job never enqueued | 30 seconds | The sweep finds the approved request and starts the job |
 | Agent turn | model calls, tool calls, wall-clock | Turn ends as `stopped` with the reason |
 
 ### Idempotency
@@ -200,7 +206,7 @@ retry or a replay after a crash produces the same key.
 | Model call in a turn | Saved as a DBOS step; a replay reads the answer back |
 | `start_bill_payment` | Workflow ID from turn ID and tool call ID; a unique index allows one open request per customer |
 | Approve or decline | Conditional update on `awaiting_approval` |
-| Charge workflow | Workflow ID from the request ID |
+| Settle workflow | Workflow ID from the request ID, whether the approval or the sweep starts it |
 | Provider charge | Idempotency key from the request ID; lookup by the same key |
 | Bill to Paid | Conditional update, in one transaction with the request's state |
 | `identify_customer` | Sets the customer only if unset; attempts are capped |
@@ -218,7 +224,10 @@ The charge is one call with no separate hold, so there is little to undo.
   back. The workflow resumes and marks the bill Paid. The money was rightly
   taken, so a refund would be wrong.
 - **Outcome unknown:** look the charge up by key. Found: carry on. Not found:
-  retry with the same key. Cannot ask: `needs_attention`.
+  retry with the same key in a later round; if the provider still has not
+  seen it after the last round, nothing was charged and the request fails.
+  Cannot ask: `needs_attention`, closed later by a person through an
+  operator endpoint.
 - **No automatic refund in v1.** The bill's status and amount are re-checked
   immediately before charging. If a charge ever lands on a bill that can no
   longer take it, the request is parked for a person.
@@ -228,7 +237,10 @@ The charge is one call with no separate hold, so there is little to undo.
 | Failure | Result |
 |---|---|
 | Card declined | Request closed, bill back to Overdue, customer told |
-| Provider fails | Capped retries; then the request is parked as `needs_attention` |
+| Provider fails for a while | Capped retries, then later rounds; the customer is told it is taking longer |
+| Provider unreachable throughout | The request is parked as `needs_attention` and blocks a second request |
+| Bill changed between request and approval | Not charged; request fails |
+| API dies after recording an approval | The sweep starts the charge |
 | Provider charged but did not answer | Workflow looks the charge up by the same key; never guesses |
 | Worker dies mid-charge | Resumes on restart; the key prevents a second charge |
 | Decision sent twice | Second is ignored |
@@ -247,14 +259,14 @@ where it is enforced changes.
 | Only an Overdue bill gets a payment request | Code, in the request workflow |
 | One bill Awaiting Payment per customer | Code, in the request workflow |
 | Customer accepts before payment is made | Code: the charge starts only from a stored decision |
-| Confirm Paid before telling the customer | Code: the charge workflow reads the bill back |
+| Confirm Paid before telling the customer | Code: the settle workflow reads the bill back |
 | No information beyond tools and documents; no subjective advice | Instructions, plus the citation check |
 | Deny requests against policy; transfer only when out of scope | Instructions, plus `transfer_to_human` |
 | The fixed transfer message | Code: `transfer_to_human` emits it |
 | Suspension, refuelling, plan change, roaming actions | Not in v1: transferred to a human |
 | One tool call at a time | Code: the agent runs tool calls one after another |
 | No reply alongside a tool call | Dropped: a rule of the benchmark's test harness, not of the business |
-| `check_payment_request`, `make_payment` tool names | Replaced by the approval step and the charge workflow |
+| `check_payment_request`, `make_payment` tool names | Replaced by the approval step and the settle workflow |
 
 ### Checking the instructions against the policy
 
