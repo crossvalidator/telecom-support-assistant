@@ -75,5 +75,11 @@ def configure(process: str, *, log_dir: str | None = None, level: str = "INFO") 
         handler.setFormatter(formatter)
         root.addHandler(handler)
     root.setLevel(level)
+    # uvicorn sets up its own handlers, which print plain text to the container's output only. Send its
+    # messages (start-up problems, an exception inside a request) through ours, so they are in the JSON logs.
+    for name in ("uvicorn", "uvicorn.error"):
+        server = logging.getLogger(name)
+        server.handlers.clear()
+        server.propagate = True
     # uvicorn's access log duplicates our own per-request line.
     logging.getLogger("uvicorn.access").disabled = True

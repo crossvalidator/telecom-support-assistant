@@ -119,15 +119,24 @@ async def conversation_events(
 
     async def stream() -> AsyncIterator[str]:
         position = cursor
+        wait_ms = int(settings.events_wait_seconds * 1000)
         yield "retry: 1000\n\n"  # how long a browser waits before reconnecting
-        batch = await events.read(conversation_id, after=position)  # everything already there, at once
+        block_ms: int | None = None  # the first read returns everything already there, at once
         while not await request.is_disconnected():
+            try:
+                batch = await events.read(conversation_id, after=position, block_ms=block_ms)
+            except Exception:
+                # A failed read must not end the stream: the client would see a dropped connection.
+                # Nothing is lost, because the next read asks again from the same position.
+                log.warning("event read failed; retrying", extra={"conversation_id": conversation_id}, exc_info=True)
+                batch = []
+                await asyncio.sleep(0.5)
+            block_ms = wait_ms
             if not batch:
                 yield ": keep-alive\n\n"
             for event in batch:
                 position = event["id"]
                 yield f"id: {event['id']}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n"
-            batch = await events.read(conversation_id, after=position, block_ms=5_000)
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 

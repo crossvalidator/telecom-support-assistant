@@ -18,6 +18,11 @@ class Settings:
 
     # Where the CLI finds the API.
     api_url: str = "http://localhost:8020"
+    # The event stream waits this long on Redis for the next event before sending a keep-alive.
+    events_wait_seconds: float = 5.0
+    # How long a read from Redis may take. It must be longer than the wait above: a blocking read
+    # that is allowed to last five seconds, on a client that gives up after five, fails half the time.
+    redis_read_timeout_seconds: float = 15.0
     provider_base_url: str = "http://localhost:8021"
     provider_http_timeout_seconds: float = 5.0
 

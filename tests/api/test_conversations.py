@@ -99,3 +99,47 @@ async def test_events_arrive_while_the_turn_is_still_running(api):
     seen = await asyncio.wait_for(listening, 20)
     assert [e["type"] for e in seen][0] == "turn_start" and seen[-1]["type"] == "turn_end"
     assert seen[-1]["data"]["workflow_id"] == posted.json()["turn_id"]
+
+
+async def test_a_quiet_stream_stays_connected(api):
+    """Nothing happens in the conversation for longer than the server waits on Redis. The stream must not drop."""
+    import asyncio
+
+    chat = await Chat.start(api)
+    lines: list[str] = []
+
+    async def listen() -> None:
+        async with api.stream("GET", f"/conversations/{chat.id}/events", timeout=None) as response:
+            async for line in response.aiter_lines():
+                lines.append(line)
+
+    listening = asyncio.create_task(listen())
+    await asyncio.sleep(7)  # the wait is five seconds; a client timeout equal to it used to end the stream here
+    assert not listening.done(), "the stream ended by itself"
+    assert lines.count(": keep-alive") >= 2
+    listening.cancel()
+
+
+async def test_the_stream_survives_a_failed_read_from_redis(api):
+    """The server's connection to Redis is cut while it waits. The client's stream must carry on and miss nothing."""
+    import asyncio
+
+    import redis
+
+    from telco.config import settings
+
+    chat = await Chat.start(api)
+    listening = asyncio.create_task(read_stream(api, chat.id))
+    await asyncio.sleep(1)
+    admin = redis.Redis.from_url(settings.redis_url)
+    waiting = [client for client in admin.client_list() if client["cmd"] == "xread"]
+    assert waiting, "the API should be waiting on Redis"
+    for client in waiting:
+        admin.client_kill_filter(_id=client["id"])
+    await asyncio.sleep(1)
+    assert not listening.done(), "the stream ended when the read failed"
+
+    posted = await chat.post("hello")
+    seen = await asyncio.wait_for(listening, 20)
+    assert [e["type"] for e in seen][0] == "turn_start" and seen[-1]["type"] == "turn_end"
+    assert seen[-1]["data"]["workflow_id"] == posted.json()["turn_id"]

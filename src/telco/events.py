@@ -49,7 +49,11 @@ def client() -> redis.Redis:
     """One Redis client per event loop (a client cannot be shared across loops)."""
     loop = asyncio.get_running_loop()
     if loop not in _clients:
-        _clients[loop] = redis.from_url(settings.redis_url, decode_responses=True)
+        if settings.redis_read_timeout_seconds <= settings.events_wait_seconds:
+            raise ValueError("REDIS_READ_TIMEOUT_SECONDS must be longer than EVENTS_WAIT_SECONDS")
+        _clients[loop] = redis.from_url(
+            settings.redis_url, decode_responses=True, socket_timeout=settings.redis_read_timeout_seconds
+        )
     return _clients[loop]
 
 
