@@ -1,4 +1,4 @@
-.PHONY: up down test reset psql logs kill-worker start-worker
+.PHONY: up down test reset ingest search psql logs kill-worker start-worker
 
 up:        ## build the image and start everything: Postgres, Redis, the mock payment provider, the worker, the API
 	docker compose up -d --build --wait postgres redis provider worker api
@@ -11,6 +11,12 @@ test:      ## all tests, inside the image; needs only Docker
 
 reset:     ## put the telecom data back to its seed values and empty the assistant's tables
 	docker compose run --rm seed python -m telco.seed --reset
+
+ingest:    ## chunk and embed the documents in data/docs.toml again (only what changed)
+	docker compose run --rm ingest
+
+search:    ## search the manual, e.g. make search q="my internet is slow abroad"
+	docker compose run --rm ingest python -m telco.knowledge.retrieval "$(q)"
 
 psql:      ## a SQL prompt on the platform database
 	docker compose exec postgres psql -U postgres -d platform

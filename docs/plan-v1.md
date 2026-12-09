@@ -101,7 +101,7 @@ A retried step first publishes `step_reset`, so the CLI discards the failed
 attempt's text.
 
 **Chunking follows the document's structure.** A chunk is one heading and
-the text under it, up to the next heading of any level. The manual gives 33
+the text under it, up to the next heading of any level. The manual gives 34
 chunks, most under 150 words.
 
 - Each chunk keeps its heading path, for example *Mobile Data ›
@@ -144,7 +144,7 @@ event loop is never blocked. The model's name is stored with every chunk.
    and text. The query's words are joined with OR, because a customer's
    sentence rarely has every word in one section. Top 10.
 2. Dense: cosine distance between the query's embedding and each chunk's, in
-   pgvector. Top 10. With 33 chunks this is an exact scan; an index is a
+   pgvector. Top 10. With 34 chunks this is an exact scan; an index is a
    later, one-line change.
 3. Merge by reciprocal rank fusion: a chunk's score is the sum, over the
    rankings it appears in, of 1 / (60 + its rank). It uses positions, not
@@ -152,17 +152,21 @@ event loop is never blocked. The model's name is stored with every chunk.
    there is nothing to tune.
 4. Return the top 4 to the model: chunk ID, heading path, text.
 
-If embedding the query fails, step 2 is skipped and the result says so. If
-neither ranking finds anything above a low floor, the result is empty and the
-agent says the manual does not cover it. A reranker would go between steps 3
-and 4; it is not in v1.
+If embedding the query fails, step 2 is skipped and the result says so. If no
+section shares a word with the query and none is close in meaning, the result
+is empty and the agent says the manual does not cover it. That floor is
+coarse: a question that is off the subject but shares a common word still gets
+results, and judging whether they answer the question is left to the agent.
+A reranker would go between steps 3 and 4; it is not in v1.
 
 **References are inline links to the section.** A reference points at one
 section of the manual, at the URL recorded for that document in the manifest
 plus the section's anchor, for example
 `.../tech_support_manual.md#data-saver-mode`. Anchors follow GitHub's rule
-for headings, including the `-1` suffix for a repeated heading, and a test
-checks them against known cases.
+for headings, including the `-1` suffix for a repeated heading. A test checks
+all 36 against the anchors GitHub's own page shows for the file. The manifest
+points at the public source file at a fixed commit, so the links work for
+anyone and cannot change.
 
 - The model never writes a URL. It writes a marker such as `[S12]` straight
   after the statement the section supports.

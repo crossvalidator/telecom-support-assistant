@@ -92,3 +92,11 @@ async def api(stack, seeded):
     """HTTP client for the API, on freshly seeded data."""
     async with httpx.AsyncClient(base_url=stack["api_url"], timeout=30) as client:
         yield client
+
+
+@pytest.fixture(scope="session")
+def knowledge(schema):
+    """The documents in data/docs.toml, chunked, embedded and stored. Done once for the whole test run."""
+    from telco.knowledge import ingest
+
+    return ingest.ingest()

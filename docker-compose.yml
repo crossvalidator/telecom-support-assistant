@@ -42,6 +42,14 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
 
+  # Runs once and exits: chunks and embeds the documents in data/docs.toml.
+  # Running it again embeds only what changed.
+  ingest:
+    <<: *app
+    command: python -m telco.knowledge.ingest
+    depends_on:
+      seed: {condition: service_completed_successfully}
+
   # Stands in for another company's payment system. Has its own database.
   provider:
     <<: *app
@@ -67,7 +75,7 @@ services:
       EXECUTOR_ID: worker-1
       PAYMENT_REQUEST_TTL_SECONDS: ${PAYMENT_REQUEST_TTL_SECONDS:-86400}
     depends_on:
-      seed: {condition: service_completed_successfully}
+      ingest: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
       provider: {condition: service_healthy}
 

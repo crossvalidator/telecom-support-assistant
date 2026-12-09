@@ -38,6 +38,13 @@ class Settings:
     # An approved request with no charge started after this long is picked up by the sweep.
     stranded_after_seconds: float = 30.0
 
+    # The local embedding model. The Docker image sets this and carries the model file.
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    # How many sections a search returns to the agent.
+    search_top_k: int = 4
+    # With no word in common, a query whose closest section is less similar than this gets no results.
+    search_min_similarity: float = 0.6
+
     # The policy's "current time". Business rules use it; see clock.py.
     scenario_now: str = "2025-02-25T12:08:00-05:00"
 

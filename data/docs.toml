@@ -1,0 +1,11 @@
+# The documents the assistant can search and cite. To add one: put the file in
+# this folder, add an entry, and run `make ingest`.
+#
+# source_url is where a person can read the document. A reference in a reply
+# links to it, followed by "#" and the section's anchor.
+
+[[documents]]
+id = "tech-support-manual"
+path = "tech_support_manual.md"
+title = "Tech support manual"
+source_url = "https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md"
