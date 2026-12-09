@@ -1,6 +1,6 @@
 # v1 design note: telecom support assistant
 
-Status: agreed. Built through milestone 5 of [plan-v1.md](plan-v1.md).
+Status: built. This is the design as it stands at the end of v1. How to run it is in the [README](../README.md).
 
 ## What v1 does
 
@@ -83,9 +83,9 @@ the identify tool until the turn hit its limit.
 
 ## Agent and tools
 
-One agent (Pydantic AI). Its instructions are our own, derived from the
-policy (see "How the policy is carried out"); the manual is searched, not
-pasted in.
+One agent (Pydantic AI). Its instructions are the provider's policy, word
+for word apart from a few listed edits (see "How the policy is carried out").
+The manual is searched, not pasted in.
 
 | Tool | Kind |
 |---|---|
@@ -404,41 +404,73 @@ rules use it. Operational timestamps and deadlines use real time.
 ## Models
 
 `MODEL_AGENT` is any Pydantic AI `provider:model` string, or `fake`. The
-default is `fake`, a scripted model that plays the three journeys, so the demo
-and tests need no key and cost nothing.
+default is `fake`, a scripted model that plays the conversations by rule, so
+the demos and tests need no key and cost nothing.
+
+Six real models, a cheap and a medium one from each of Anthropic, OpenAI and
+Qwen (open weights, through OpenRouter), have been run on twelve scripted
+conversations. The cheap ones were enough: two passed all twelve and one
+passed eleven, for about a cent each. Results, cost and transcripts are in
+[model-runs/](model-runs/README.md). That is one run per conversation, read
+by hand; a scored, repeated evaluation is v2.
+
+**Prompt caching** is on. The tools and the instructions are identical for
+every request, so providers cache them, along with the growing conversation.
+In the real-model runs 85 to 92% of input tokens were read from cache on the
+Anthropic and OpenAI models.
 
 ## Logging in v1
 
-Every process writes JSON lines. A line written for a conversation carries the
-conversation ID and turn ID; inside a workflow step it adds the step name and
-attempt; payment lines add the payment request ID. One trace follows
-each turn across the API, the worker and the payment provider, through the
-Logfire library (OpenTelemetry). Traces are written to a local file and leave
-the machine only if a Logfire token is set.
+Every process writes JSON lines to its console and to `logs/`. A line written
+for a conversation carries the conversation ID and turn ID; inside a workflow
+step it adds the step name and attempt; payment lines add the payment request
+ID. The worker logs the idempotency key it sends with a charge, and the
+provider logs the key it received, which is the way from our request to the
+provider's record.
+
+One trace follows each turn across the API, the worker and the payment
+provider, through the Logfire library (OpenTelemetry). Traces are written to
+`logs/traces.jsonl` and leave the machine only if a Logfire token is set.
+
+Logs are not stored in Postgres. Postgres holds the record of what happened
+(turns, the history of each payment request, saved workflow steps); logs and
+traces are for diagnosis and would be shipped to a log service in production.
 
 ## Tests and demos in v1
 
-Tests run on the fake model and check the code. Evals (v2) run real models and
-score the agent's behaviour.
+The automated tests run on the scripted model and check the code. They start
+the provider, the worker and the API as real processes, so a test can kill
+the worker and check what a restart does.
 
-- The three journeys end to end.
-- Each row of the failure table.
-- Policy traps: a bill that is Issued or Disputed is not payable; a second
-  request while one is open is refused; a customer with no payment method.
-- A reply citing a section that was not retrieved is rejected.
-- A dropped SSE connection resumes with no gap and no repeat.
+- The journeys end to end over HTTP.
+- Each row of the failure table, including the worker killed mid-charge and
+  mid-turn.
+- Policy traps: a bill that is not overdue, another customer's bill, a second
+  request while one is open, a customer with no usable payment method.
+- A reply citing a section that was not retrieved is sent back.
+- A dropped event stream resumes with no gap and no repeat; a quiet stream
+  stays connected.
+- Interrupts: mid-reply, before a tool runs, while queued, and Ctrl+C in the
+  real client.
+
+Twelve demo conversations (`make demo j=...`) play the same journeys and
+refusals by hand, on the scripted model or a real one. The README has
+recipes for breaking the system on purpose.
+
+Two bugs were found only by running real models. They are written up in
+[bugfixes.md](bugfixes.md).
 
 ## Not in v1
 
-Retrieval and agent evals, a comparison of models by task success and cost
-per successful task, and a comparison of the small and base embedding models
-(v2). Other policy actions, history cap and
-compaction (v3). Frontend (v4). In v1 an out-of-scope request is transferred
-to a human.
+Scored, repeated evals of retrieval and of the agent; a comparison of models
+by task success and cost per successful task; and a comparison of the small
+and base embedding models (v2). The four policy actions not offered, and a
+cap and summarising of long conversation history (v3). A frontend (v4). In v1
+a request outside what the agent can do is transferred to a human.
 
 ## Known shortcuts
 
-To revisit when v3 is planned.
+To revisit in later versions.
 
 - The API has no authentication; anyone with a conversation ID can read it,
   and anyone with a payment request ID can answer it.

@@ -9,8 +9,9 @@ down:      ## stop everything (add -v by hand to also delete the data)
 test:      ## all tests, inside the image; needs only Docker
 	docker compose --profile test run --rm --build tests
 
-reset:     ## put the telecom data back to its seed values and empty the assistant's tables
+reset:     ## put the telecom data back to its seed values, empty the assistant's tables, and clear the mock provider's charges and faults
 	docker compose run --rm seed python -m telco.seed --reset
+	@docker compose exec -T provider python -c "import urllib.request as u; u.urlopen(u.Request('http://localhost:8021/admin/reset', method='POST'))"
 
 ingest:    ## chunk and embed the documents in data/docs.toml again (only what changed)
 	docker compose run --rm ingest

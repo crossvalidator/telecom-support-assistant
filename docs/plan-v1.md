@@ -1,6 +1,6 @@
 # v1 build plan and code design
 
-Status: agreed. Milestones 0 to 5 are built. The design it builds is
+Status: built. All seven milestones are done. The design it builds is
 [design-v1.md](design-v1.md).
 
 ## Approach
@@ -10,7 +10,9 @@ Status: agreed. Milestones 0 to 5 are built. The design it builds is
   (OpenTelemetry), uv, pytest.
 - Six milestones. Each ends with passing tests, a short report of what was
   built and which rows or log lines show it, and a stop for review.
-- Target size: about 2,500 lines of source.
+- Target size was about 2,500 lines of source. It came to about 4,700; the
+  terminal client, the scripted model and the turn workflow account for most
+  of the difference.
 
 ## Layout
 

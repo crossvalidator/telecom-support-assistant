@@ -207,9 +207,12 @@ class Control:
         """
         await asyncio.to_thread(self._decide, request_id, decision, amount_cents, payment_method_id, conversation_id)
         await self.dbos.enqueue_async(
-            {"workflow_name": "settle_payment", "queue_name": PAYMENTS_QUEUE, "workflow_id": child_id(request_id, "settle")},
+            {
+                "workflow_name": "settle_payment", "queue_name": PAYMENTS_QUEUE, "workflow_id": child_id(request_id, "settle"),
+                "otel_context": otel_context.get_current(),  # the charge joins the trace of the request that approved it
+            },
             request_id,
-        )
+        )  # fmt: skip
         return await asyncio.to_thread(self.payment_request, request_id)
 
     async def resolve(self, request_id: str, *, outcome: str, note: str) -> dict[str, Any]:

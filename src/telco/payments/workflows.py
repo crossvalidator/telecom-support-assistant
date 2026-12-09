@@ -251,9 +251,11 @@ async def begin_charge(request_id: str) -> dict[str, Any]:
 
 @provider_step("charge")
 async def charge(request_id: str, customer_id: str, payment_method_id: str, amount_cents: int, bill_id: str) -> dict[str, Any]:
+    key = step_key(request_id, "charge")
+    # The provider's own log is keyed by this value, so it is the way from our request to their record.
+    log.info("calling the payment provider", extra={"idempotency_key": key, "amount_cents": amount_cents})
     reply = await provider.charge(
-        key=step_key(request_id, "charge"), customer_ref=customer_id, payment_method=payment_method_id,
-        amount_cents=amount_cents, reference=bill_id,
+        key=key, customer_ref=customer_id, payment_method=payment_method_id, amount_cents=amount_cents, reference=bill_id,
     )  # fmt: skip
     return {"outcome": "charged", "charge_id": reply.body["charge_id"]} if reply.ok else {"outcome": "declined"}
 

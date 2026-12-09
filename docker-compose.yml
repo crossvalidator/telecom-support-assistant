@@ -78,6 +78,8 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      # The scripted model takes this long over a message containing "slow" or "drip". For trying an interrupt.
+      FAKE_SLOW_SECONDS: ${FAKE_SLOW_SECONDS:-0}
       LOGFIRE_TOKEN: ${LOGFIRE_TOKEN:-}
       PAYMENT_REQUEST_TTL_SECONDS: ${PAYMENT_REQUEST_TTL_SECONDS:-86400}
     depends_on:
