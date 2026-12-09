@@ -1,7 +1,7 @@
 .PHONY: up down test reset psql
 
-up:        ## build the image, start Postgres and Redis, import the seed data
-	docker compose up -d --build --wait postgres redis
+up:        ## build the image, start Postgres, Redis and the mock payment provider, import the seed data
+	docker compose up -d --build --wait postgres redis provider
 	docker compose run --rm seed
 
 down:      ## stop everything (add -v by hand to also delete the data)

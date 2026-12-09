@@ -6,6 +6,7 @@ x-app: &app
   environment: &app-env
     DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/platform
     REDIS_URL: redis://redis:6379/0
+    PROVIDER_BASE_URL: http://provider:8021
     SCENARIO_NOW: ${SCENARIO_NOW:-2025-02-25T12:08:00-05:00}
     LOG_DIR: /app/logs
   volumes: ["./logs:/app/logs"]
@@ -41,6 +42,22 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
 
+  # Stands in for another company's payment system. Has its own database.
+  provider:
+    <<: *app
+    command: uvicorn telco.provider_mock.app:app --host 0.0.0.0 --port 8021 --log-level warning
+    environment:
+      PROVIDER_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/provider
+      LOG_DIR: /app/logs
+    ports: ["${PROVIDER_PORT:-8021}:8021"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8021/health')"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
   # `make test`. Uses the *_test databases, so it never touches demo data.
   tests:
     <<: *app
@@ -50,6 +67,7 @@ services:
       <<: *app-env
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/platform_test
       REDIS_URL: redis://redis:6379/1
+      PROVIDER_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/provider_test
       LOG_DIR: ""
     depends_on:
       postgres: {condition: service_healthy}

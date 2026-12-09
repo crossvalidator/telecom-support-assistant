@@ -312,8 +312,9 @@ score the agent's behaviour.
 
 ## Not in v1
 
-Retrieval and agent evals, and a comparison of models by task success and
-cost per successful task (v2). Other policy actions, history cap and
+Retrieval and agent evals, a comparison of models by task success and cost
+per successful task, and a comparison of the small and base embedding models
+(v2). Other policy actions, history cap and
 compaction (v3). Frontend (v4). In v1 an out-of-scope request is transferred
 to a human.
 

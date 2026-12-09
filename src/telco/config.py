@@ -16,6 +16,9 @@ class Settings:
     data_dir: str = str(Path(__file__).resolve().parents[2] / "data")
     sql_dir: str = str(Path(__file__).resolve().parents[2] / "sql")
 
+    provider_base_url: str = "http://localhost:8021"
+    provider_http_timeout_seconds: float = 5.0
+
     # The policy's "current time". Business rules use it; see clock.py.
     scenario_now: str = "2025-02-25T12:08:00-05:00"
 
