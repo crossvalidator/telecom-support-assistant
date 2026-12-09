@@ -1,0 +1,332 @@
+# v1 design note: telecom support assistant
+
+Status: **proposed, not yet agreed.** No code exists.
+
+## What v1 does
+
+A customer chats through a CLI. The assistant identifies them as the policy
+requires, answers account questions from the database, answers troubleshooting
+questions from the manual with section references, and takes an overdue bill
+through request, customer approval, charge and verification. Replies stream.
+A crash, a dropped connection or an unavailable payment provider never causes
+a double charge or a lost request.
+
+## Parts
+
+```mermaid
+flowchart LR
+  CLI -- HTTP + SSE --> API
+  API -- jobs, control signals --> PG[(Postgres + pgvector)]
+  PG --> Worker
+  Worker -- events --> Redis[(Redis Streams)]
+  Redis --> API
+  Worker -- model calls --> LLM[Model provider or fake model]
+  Worker -- charge, lookup --> Pay[Mock payment provider]
+```
+
+| Part | Does | Never does |
+|---|---|---|
+| API (FastAPI) | Accepts requests, writes rows, relays events as SSE | Runs a workflow or calls a model |
+| Worker (DBOS) | Runs agent turns and payment workflows, embeds search queries | Serves HTTP |
+| Postgres | Telecom data (imported from `db.toml`), conversations, payment requests, manual sections, DBOS state | |
+| Redis Streams | Live events per conversation, re-readable from any ID | Holds the only copy of anything |
+| Mock payment provider | Charge and lookup by idempotency key, with fault injection | |
+| CLI | Runs inside Compose, so a reviewer needs only Docker | |
+
+## What crosses each boundary
+
+Every message is plain data with a version field.
+
+| Kind | Message | Fields |
+|---|---|---|
+| Job | `agent_turn` | conversation ID, turn ID, text, origin (`customer` or `system`) |
+| Job | `request_payment` | conversation ID, customer ID, bill ID |
+| Job | `charge_payment` | payment request ID |
+| Event | text delta, tool call, tool result, payment request, payment result, step reset, turn end | sequence number, conversation ID, turn ID, attempt |
+| Control signal | payment decision | payment request ID, amount, `approve` or `decline` |
+| Control signal | cancel turn | turn ID |
+
+**The queue.** Jobs travel on DBOS queues, which are rows in Postgres; there
+is no separate broker. The API enqueues by writing a row and returns. Workers
+take jobs from the queue, so adding workers adds capacity, and a job whose
+worker dies is picked up again. Two queues: one for agent turns, one for
+payment workflows, each with its own concurrency limit.
+
+One way to start a turn, one way to publish an event, one way to cancel.
+A turn is one DBOS workflow; its ID is the turn ID and appears in every log
+line. One turn runs at a time per conversation.
+
+## Identity
+
+A conversation starts with no customer. The agent asks, then calls
+`identify_customer` with a phone number, a customer ID, or a full name plus
+date of birth, as the policy lists. Code checks the match and writes the
+customer ID on the conversation row. Every other tool reads the customer from
+that row and takes no customer argument, so the model cannot read another
+customer's data. A conversation cannot change customer once set.
+
+## Agent and tools
+
+One agent (Pydantic AI). Its instructions are our own, derived from the
+policy (see "How the policy is carried out"); the manual is searched, not
+pasted in.
+
+| Tool | Kind |
+|---|---|
+| `identify_customer` | binds the conversation to a customer |
+| `get_customer`, `get_lines`, `get_bills`, `get_plans` | read |
+| `search_manual` | read: returns sections with IDs |
+| `get_payment_request` | read: the customer's open request, if any |
+| `start_bill_payment` | starts the payment flow for one bill; returns the request or the reason it was refused |
+| `transfer_to_human` | records a handoff row |
+
+Limits per turn: model calls, tool calls and wall-clock time.
+
+## Retrieval
+
+**Ingestion** is a command run once at start, safe to run again. It reads the
+documents named in a small manifest, splits each by its headings, embeds each
+chunk with a small local model built into the image (no key, no network at
+run time), and stores text, full-text index and embedding in Postgres. Only
+chunks whose text changed are embedded again.
+
+**Search** runs a full-text ranking and an embedding ranking, then merges
+them by reciprocal rank fusion. If the embedding step fails, search returns
+the full-text ranking alone.
+
+**References** are inline links to the exact section of the source document.
+The model writes only a marker; code turns it into the link and rejects a
+reply that cites a section the search did not return.
+
+Details are in [plan-v1.md](plan-v1.md).
+
+## Troubleshooting
+
+The manual names device actions such as `check_status_bar` and
+`toggle_airplane_mode`. Its own heading calls them "what the user can do on
+their device": in the benchmark the customer runs them on a simulated phone.
+Here there is no phone to call, so they are not agent tools. The agent guides
+the customer one step at a time in plain words ("Is Airplane Mode on in your
+status bar?"), waits for the answer, and picks the next step from the manual.
+Each step cites its section.
+
+Where the manual points at account data (line suspended, data limit reached,
+roaming not enabled on the line), the agent checks it with its read tools.
+Where the fix is an account action outside v1, or the manual says to escalate
+(a locked SIM), the agent transfers to a human.
+
+## Payment flow
+
+The model starts the flow and reports its outcome. Every step in between is
+code, in the policy's order. The model never charges, approves, supplies an
+amount or decides that a bill is paid.
+
+1. The agent calls `start_bill_payment` with a bill ID.
+2. The request workflow checks the bill is Overdue, checks no other bill of
+   this customer is Awaiting Payment, checks a usable payment method is on
+   file, reads the amount from the database, writes a payment request row and
+   sets the bill to Awaiting Payment. A failed check is returned to the agent
+   as a refusal with its reason.
+3. The agent tells the customer a request was sent. The CLI shows the request
+   from the event, not from the model's words.
+4. The customer approves (choosing a payment method on file) or declines in
+   the CLI. The API stores the decision against the request ID and amount and
+   enqueues the charge workflow. Its ID is derived from the request ID, so a
+   repeated decision starts nothing new.
+5. The charge workflow calls the provider with an idempotency key derived
+   from the request ID, sets the bill to Paid, then reads the bill back and
+   confirms Paid.
+6. The workflow publishes a payment result event, which the CLI prints, and
+   starts a `system` turn carrying the verified outcome so the agent can
+   explain it to the customer.
+
+### States of a payment request
+
+```mermaid
+stateDiagram-v2
+  [*] --> awaiting_approval: request workflow
+  awaiting_approval --> approved: customer approves
+  awaiting_approval --> declined: customer declines
+  awaiting_approval --> expired: no decision in time
+  approved --> charging: charge workflow starts
+  charging --> paid: provider charged, bill read back as Paid
+  charging --> failed: card declined
+  charging --> needs_attention: outcome unknown
+  declined --> [*]
+  expired --> [*]
+  failed --> [*]
+  paid --> [*]
+```
+
+`declined`, `expired` and `failed` put the bill back to Overdue.
+`needs_attention` leaves it Awaiting Payment, which also blocks a second
+request, until a person resolves it. Each change of state is one conditional
+update (`... WHERE status = <expected>`), so of two racing changes only one
+wins, and each is appended to `payment_request_events` with its time, actor
+and workflow ID.
+
+### While waiting for the customer
+
+No workflow and no agent is running. The request workflow has finished and the
+agent's turn has ended with its reply. The wait is a row, not a process:
+
+| Table | Shows |
+|---|---|
+| `payment_requests` | `awaiting_approval`, with `expires_at` |
+| `bills` | Awaiting Payment |
+| `turns` | the turn that started it: `completed` |
+| DBOS workflow status | request workflow: `SUCCESS`; nothing pending |
+
+The customer can keep chatting about other things. Asking to pay again
+returns the open request instead of creating another.
+
+### Deadlines
+
+| Wait | Limit | Then |
+|---|---|---|
+| Customer decision | `PAYMENT_REQUEST_TTL`, default 24 hours | A scheduled sweep marks it `expired`. The decision endpoint also checks the time, so a late approval is refused even before the sweep runs |
+| One provider call | a few seconds | Retried with the same key, capped attempts |
+| Provider retries used up | | Lookup by key; if that also fails, `needs_attention` |
+| Agent turn | model calls, tool calls, wall-clock | Turn ends as `stopped` with the reason |
+
+### Idempotency
+
+Keys are computed (uuid5) from IDs that already exist, never random, so a
+retry or a replay after a crash produces the same key.
+
+| Action | Made safe to repeat by |
+|---|---|
+| Customer message | `Idempotency-Key` header, unique per conversation |
+| Model call in a turn | Saved as a DBOS step; a replay reads the answer back |
+| `start_bill_payment` | Workflow ID from turn ID and tool call ID; a unique index allows one open request per customer |
+| Approve or decline | Conditional update on `awaiting_approval` |
+| Charge workflow | Workflow ID from the request ID |
+| Provider charge | Idempotency key from the request ID; lookup by the same key |
+| Bill to Paid | Conditional update, in one transaction with the request's state |
+| `identify_customer` | Sets the customer only if unset; attempts are capped |
+| `transfer_to_human` | Handoff row unique per turn and tool call |
+| Read tools, `search_manual` | No side effects |
+| Events | Sequence number; duplicates dropped |
+
+### Compensation
+
+The charge is one call with no separate hold, so there is little to undo.
+
+- **Before the charge:** the only thing to undo is the bill's status, which
+  goes back to Overdue.
+- **Charged, then our own update fails or the worker dies:** go forward, not
+  back. The workflow resumes and marks the bill Paid. The money was rightly
+  taken, so a refund would be wrong.
+- **Outcome unknown:** look the charge up by key. Found: carry on. Not found:
+  retry with the same key. Cannot ask: `needs_attention`.
+- **No automatic refund in v1.** The bill's status and amount are re-checked
+  immediately before charging. If a charge ever lands on a bill that can no
+  longer take it, the request is parked for a person.
+
+### Failures
+
+| Failure | Result |
+|---|---|
+| Card declined | Request closed, bill back to Overdue, customer told |
+| Provider fails | Capped retries; then the request is parked as `needs_attention` |
+| Provider charged but did not answer | Workflow looks the charge up by the same key; never guesses |
+| Worker dies mid-charge | Resumes on restart; the key prevents a second charge |
+| Decision sent twice | Second is ignored |
+| No decision before expiry | Request expires, bill back to Overdue |
+| Customer leaves after step 2 or 4 | The request row keeps its state; a later conversation finds it after identification and continues |
+
+## How the policy is carried out
+
+Their `main_policy.md` stays in the repo unchanged. The agent's instructions
+are a new document written from it. A business rule is never changed; only
+where it is enforced changes.
+
+| Policy rule | Carried out by |
+|---|---|
+| Identify the customer by phone, ID, or name plus date of birth | Code (`identify_customer`), prompted by the instructions |
+| Only an Overdue bill gets a payment request | Code, in the request workflow |
+| One bill Awaiting Payment per customer | Code, in the request workflow |
+| Customer accepts before payment is made | Code: the charge starts only from a stored decision |
+| Confirm Paid before telling the customer | Code: the charge workflow reads the bill back |
+| No information beyond tools and documents; no subjective advice | Instructions, plus the citation check |
+| Deny requests against policy; transfer only when out of scope | Instructions, plus `transfer_to_human` |
+| The fixed transfer message | Code: `transfer_to_human` emits it |
+| Suspension, refuelling, plan change, roaming actions | Not in v1: transferred to a human |
+| One tool call at a time | Code: the agent runs tool calls one after another |
+| No reply alongside a tool call | Dropped: a rule of the benchmark's test harness, not of the business |
+| `check_payment_request`, `make_payment` tool names | Replaced by the approval step and the charge workflow |
+
+### Checking the instructions against the policy
+
+- **Every instruction names its source.** Each line of our instructions
+  carries the policy line numbers it comes from. A line with no source is an
+  addition and must appear in a short "additions" list with its reason.
+- **Every policy line is accounted for.** A mapping file lists each policy
+  line as code, instructions, not in v1, or dropped. A test fails if a policy
+  line is unmapped, an instruction has no source, or `main_policy.md` no
+  longer matches its recorded hash.
+- **A judge model.** A script gives a model only the policy and our
+  instructions, not the mapping. It returns, for each policy rule, one of
+  kept, changed, dropped, plus any rule we added, quoting both documents.
+  Code then compares its findings with the mapping: a difference the mapping
+  does not declare fails the check. The judge runs on a different model from
+  the one that wrote the instructions, and its report is kept in `docs/`.
+- **The judge is tested first.** It is run on copies of the instructions with
+  planted faults (an invented rule, a removed rule, a rule changed in
+  meaning). A judge that misses a planted fault is not trusted.
+- **Behaviour.** A rule enforced in code has a test. A rule left to the
+  instructions gets an eval case in v2, written from the policy text.
+- **The user reads both documents** before the instructions are used.
+
+## Clock
+
+`SCENARIO_NOW` defaults to the policy's time, 2025-02-25 12:08 EST. Business
+rules use it. Operational timestamps and deadlines use real time.
+
+## Models
+
+`MODEL_AGENT` is any Pydantic AI `provider:model` string, or `fake`. The
+default is `fake`, a scripted model that plays the three journeys, so the demo
+and tests need no key and cost nothing.
+
+## Logging in v1
+
+Every process writes JSON lines. A line written for a conversation carries the
+conversation ID and turn ID; inside a workflow step it adds the step name and
+attempt; payment lines add the payment request ID. One trace follows
+each turn across the API, the worker and the payment provider, through the
+Logfire library (OpenTelemetry). Traces are written to a local file and leave
+the machine only if a Logfire token is set.
+
+## Tests and demos in v1
+
+Tests run on the fake model and check the code. Evals (v2) run real models and
+score the agent's behaviour.
+
+- The three journeys end to end.
+- Each row of the failure table.
+- Policy traps: a bill that is Issued or Disputed is not payable; a second
+  request while one is open is refused; a customer with no payment method.
+- A reply citing a section that was not retrieved is rejected.
+- A dropped SSE connection resumes with no gap and no repeat.
+
+## Not in v1
+
+Retrieval and agent evals, and a comparison of models by task success and
+cost per successful task (v2). Other policy actions, history cap and
+compaction (v3). Frontend (v4). In v1 an out-of-scope request is transferred
+to a human.
+
+## Known shortcuts
+
+To revisit when v3 is planned.
+
+- The API has no authentication; anyone with a conversation ID can read it.
+- Identification by phone number alone is weak. It is what the policy says.
+- Redis streams are not trimmed.
+
+## To confirm in the first build step
+
+- The local embedding model builds into the image on Apple Silicon and x86.
+- Whether DBOS 3.7.0 has a partitioned queue, for one turn at a time per
+  conversation.
