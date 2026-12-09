@@ -72,9 +72,14 @@ identifying the customer. A conversation cannot change customer once set. Failed
 attempts are counted on the conversation row; after three, identification is
 closed for that conversation and the customer is transferred to a person.
 
-At the start of each turn the model is told what the row says ("Customer
-identified: yes" with the name, or "no"), so it never has to work identity out
-from the chat.
+The instructions do not say who the customer is. They are the same text for
+every customer and every turn, which is what lets a provider cache them. The
+agent knows the customer from the result of `identify_customer`, which stays
+in the conversation, and `get_customer` returns who the conversation is bound
+to at any time. An earlier version wrote "identified: yes/no" into the
+instructions at the start of each turn. In the turn where identification
+happened that line was out of date, and one model kept obeying it and called
+the identify tool until the turn hit its limit.
 
 ## Agent and tools
 

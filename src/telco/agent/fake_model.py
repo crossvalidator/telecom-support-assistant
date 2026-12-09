@@ -132,7 +132,7 @@ async def agent(messages: list[ModelMessage], info: AgentInfo) -> Out:
     seen = Seen(messages)
     text = "" if seen.automated else seen.text  # a turn started by the system has no words of the customer's to act on
     lowered = text.lower()
-    identified = seen.identified or "The user has been identified as" in (info.instructions or "")
+    identified = seen.identified  # from the identify_customer result, which stays in the conversation
 
     if "slow" in lowered and not seen.returns:
         await asyncio.sleep(settings.fake_slow_seconds)

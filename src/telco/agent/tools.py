@@ -47,17 +47,15 @@ NOT_IDENTIFIED = {
 
 @dataclass(frozen=True)
 class Deps:
-    """What the run knows about its turn. Plain facts, fixed when the turn began.
+    """What a tool knows about the turn it runs in: two IDs.
 
-    Tools use only the two IDs and read the customer from Postgres each time,
-    because ``identify_customer`` can set it in the middle of a turn.
-    ``customer`` is who the conversation was identified as when the turn
-    began; it is only used to tell the model so.
+    The customer is not here. Each tool reads it from Postgres when it runs,
+    because ``identify_customer`` can set it in the middle of a turn, and
+    because the conversation's record is the only thing that says who this is.
     """
 
     conversation_id: str
     turn_id: str
-    customer: dict[str, str] | None = None
 
 
 def tool_step(name: str) -> Callable[[Callable[..., dict[str, Any]]], Callable[..., Awaitable[dict[str, Any]]]]:

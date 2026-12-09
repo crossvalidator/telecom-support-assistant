@@ -2,7 +2,7 @@
 
 A turn is one message in and one reply out:
 
-    begin_turn      queued -> running; load who the customer is and what was said before
+    begin_turn      queued -> running; load what was said before
     the agent       model calls and tool calls, each a saved step
     finish_turn     save the reply and the new messages; running -> completed
 
@@ -58,7 +58,7 @@ from pydantic_ai.models import StreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.usage import RunUsage, UsageLimits
 
-from .. import conversations, events, telecom
+from .. import conversations, events
 from ..config import settings
 from ..observability import logs
 from . import citations, fake_model, instructions, statements
@@ -93,13 +93,7 @@ async def begin_turn(job: dict[str, Any]) -> dict[str, Any]:
         turn = conversations.begin_turn(job["turn_id"], model_name())
         if turn is None:
             return {"outcome": "not_runnable"}
-        customer_id = conversations.customer_of(job["conversation_id"])
-        customer = telecom.customer(customer_id) if customer_id else None
-        return {
-            "outcome": "started",
-            "customer": {"customer_id": customer_id, "full_name": customer["full_name"]} if customer else None,
-            "history": conversations.history(job["conversation_id"]),
-        }
+        return {"outcome": "started", "history": conversations.history(job["conversation_id"])}
 
     started = await asyncio.to_thread(read)
     if started["outcome"] == "started":
@@ -255,7 +249,7 @@ try:
         # Plain text, or a transfer. Calling transfer_to_human_agents ends the run and its fixed message is the reply.
         output_type=[str, ToolOutput(transfer_to_human_agents, name="transfer_to_human_agents")],
         # The same text for every customer and every turn, so a provider can cache it along with the tools.
-        instructions=instructions.static(),
+        instructions=instructions.render(),
         toolsets=[tools],
         retries={"tools": 1, "output": settings.reply_max_retries},
         # cache: the library marks the tools, the static instructions and the growing conversation for the
@@ -280,12 +274,6 @@ except Exception as error:  # a real model with no key
     raise RuntimeError(
         f"cannot set up the model {settings.model_agent!r}: {error}. Give its provider an API key, or set MODEL_AGENT=fake to run for free."
     ) from error
-
-
-@assistant.instructions
-async def instructions_for_this_turn(ctx: RunContext[Deps]) -> str:
-    """The one line that changes: who the conversation row says this is. It comes after the static instructions."""
-    return instructions.identity(ctx.deps.customer)
 
 
 @assistant.output_validator
@@ -321,7 +309,7 @@ async def agent_turn(job: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
-    deps = Deps(conversation_id=job["conversation_id"], turn_id=job["turn_id"], customer=started["customer"])
+    deps = Deps(conversation_id=job["conversation_id"], turn_id=job["turn_id"])
     history = ModelMessagesTypeAdapter.validate_python(started["history"])
     usage = RunUsage()
     ended: dict[str, Any] = {"status": "completed", "reason": None, "reply": None, "references": []}

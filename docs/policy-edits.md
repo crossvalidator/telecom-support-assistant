@@ -53,9 +53,10 @@ production system puts those checks in the tools.
 "In this system", at the end of the instructions, covers what the policy does
 not mention:
 
-- **Who the agent is talking to:** whether the conversation has been
-  identified, filled in from the conversation row; identify before using any
-  other tool.
+- **Who the agent is talking to:** identify before using any other tool, and
+  `get_customer` says who the conversation is bound to. Nothing about the
+  conversation is written into the instructions, so they are identical for
+  every request.
 - **Automated messages:** a user-role message beginning `[Automated message]`
   was written by the system, not typed by the user. It says something
   happened; facts are still read with a tool.

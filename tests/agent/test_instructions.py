@@ -29,9 +29,8 @@ def test_the_instructions_name_only_tools_that_exist():
         assert gone not in text
 
 
-def test_time_and_identity_are_filled_in():
+def test_the_instructions_are_the_same_for_every_request():
     text = instructions.render()
-    assert "The current time is 2025-02-25 12:08:00 UTC-05:00." in text and "The user has not been identified yet." in text
-    assert "{" not in text
-    known = instructions.render({"customer_id": "C1002", "full_name": "Sarah Johnson"})
-    assert "The user has been identified as Sarah Johnson, customer ID C1002." in known
+    assert "The current time is 2025-02-25 12:08:00 UTC-05:00." in text and "{" not in text
+    # Nothing about the conversation is written into them, so a provider can cache them whole.
+    assert text == instructions.render() and "C1001" not in text and "customer ID C" not in text
