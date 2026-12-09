@@ -88,10 +88,10 @@ pasted in.
 | `get_customer`, `get_lines`, `get_bills`, `get_plans` | read |
 | `search_manual` | read: returns sections with IDs |
 | `get_payment_request` | read: the customer's most recent request and its bill's status |
-| `start_bill_payment` | starts the payment flow for one bill; returns the request or the reason it was refused |
-| `transfer_to_human` | records a handoff row and ends the turn with the policy's fixed message |
+| `send_payment_request` | starts the payment flow for one bill; returns the request or the reason it was refused |
+| `transfer_to_human_agents` | records a handoff row and ends the turn with the policy's fixed message |
 
-Each tool does its work in one saved step. `transfer_to_human` is the one tool
+Each tool does its work in one saved step. `transfer_to_human_agents` is the one tool
 that ends the turn: its return value is the reply, so the fixed message is
 written by code and the model cannot add to it or reword it.
 
@@ -172,7 +172,7 @@ The model starts the flow and reports its outcome. Every step in between is
 code, in the policy's order. The model never charges, approves, supplies an
 amount or decides that a bill is paid.
 
-1. The agent calls `start_bill_payment` with a bill ID.
+1. The agent calls `send_payment_request` with a bill ID.
 2. The request workflow checks the bill is Overdue, checks no other bill of
    this customer is Awaiting Payment, checks a usable payment method is on
    file, reads the amount from the database, writes a payment request row and
@@ -190,10 +190,10 @@ amount or decides that a bill is paid.
    Paid. For a decline it only reports the outcome.
 6. The workflow publishes a payment result event, which the CLI prints, and
    starts a `system` turn so the agent can explain the outcome to the
-   customer. The turn's text carries no outcome. It tells the agent to call
-   `get_payment_request`, which reads the request and the bill from the
-   database. A customer who types the same words gets the true state read
-   back, not a payment.
+   customer. The turn's text is an automated message that carries no outcome.
+   It tells the agent to call `get_payment_request`, which reads the request
+   and the bill from the database. A customer who types the same words gets
+   the true state read back, not a payment.
 
 The system turn goes on the same queue as the customer's own messages, so it
 waits its place in the conversation. A request that expires unanswered gets no
@@ -263,13 +263,13 @@ retry or a replay after a crash produces the same key.
 |---|---|
 | Customer message | `Idempotency-Key` header, unique per conversation |
 | Model call in a turn | Saved as a DBOS step; a replay reads the answer back |
-| `start_bill_payment` | Workflow ID from turn ID and tool call ID; a unique index allows one open request per customer |
+| `send_payment_request` | Workflow ID from turn ID and tool call ID; a unique index allows one open request per customer |
 | Approve or decline | Conditional update on `awaiting_approval` |
 | Settle workflow | Workflow ID from the request ID, whether the approval or the sweep starts it |
 | Provider charge | Idempotency key from the request ID; lookup by the same key |
 | Bill to Paid | Conditional update, in one transaction with the request's state |
 | `identify_customer` | Sets the customer only if unset; attempts are capped |
-| `transfer_to_human` | Handoff ID from the turn ID: one handoff per turn |
+| `transfer_to_human_agents` | Handoff ID from the turn ID: one handoff per turn |
 | Payment outcome turn | Turn ID from the request ID |
 | Interrupt a turn | A timestamp on the turn's row, written once |
 | Read tools, `search_manual` | No side effects |
@@ -315,51 +315,53 @@ The charge is one call with no separate hold, so there is little to undo.
 
 ## How the policy is carried out
 
-Their `main_policy.md` stays in the repo unchanged. The agent's instructions
-are a new document written from it. A business rule is never changed; only
-where it is enforced changes.
+Their `main_policy.md` stays in the repo unchanged, and it is the agent's
+instructions: word for word, except for a few edited passages and one added
+section. [policy-edits.md](policy-edits.md) lists each edit and its reason,
+and a test fails if any other line of the policy is missing from the
+instructions. Tool names follow the policy.
 
-| Policy rule | Carried out by |
+Every rule the policy gives the model is also checked in code:
+
+| Policy rule | Checked by |
 |---|---|
-| Identify the customer by phone, ID, or name plus date of birth | Code (`identify_customer`), prompted by the instructions |
-| Only an Overdue bill gets a payment request | Code, in the request workflow |
-| One bill Awaiting Payment per customer | Code, in the request workflow |
-| Customer accepts before payment is made | Code: the charge starts only from a stored decision |
-| Confirm Paid before telling the customer | Code: the settle workflow reads the bill back |
-| No information beyond tools and documents; no subjective advice | Instructions, plus the citation check |
-| Deny requests against policy; transfer only when out of scope | Instructions, plus `transfer_to_human` |
-| The fixed transfer message | Code: `transfer_to_human` ends the turn with it |
-| Suspension, refuelling, plan change, roaming actions | Not in v1: transferred to a human |
-| One tool call at a time | Code: the agent runs tool calls one after another |
-| No reply alongside a tool call | Dropped: a rule of the benchmark's test harness, not of the business |
-| `check_payment_request`, `make_payment` tool names | Replaced by the approval step and the settle workflow |
+| Identify the customer by phone, ID, or name plus date of birth | `identify_customer`; every other tool refuses until the conversation is identified |
+| Only an Overdue bill gets a payment request | The request workflow |
+| One bill Awaiting Payment per customer | The request workflow and a unique index |
+| The customer accepts before payment is made | The charge starts only from a stored decision |
+| Confirm Paid before telling the customer | The settle workflow reads the bill back; the agent reads the outcome with a tool |
+| Transfer with the fixed message | `transfer_to_human_agents` ends the turn with it |
+| One tool call at a time | The agent runs tool calls one after another |
+| No information beyond tools and documents | A reply may only cite manual sections a search returned |
 
-### Checking the instructions against the policy
+The model has initiative, not authority: it decides when to take a step, and
+code decides whether the step is allowed.
 
-- **Every instruction names its source.** Each rule in
-  `src/telco/agent/instructions.md` ends with the policy lines it comes from,
-  such as `[P13]`, or with an addition tag such as `[A5]`. The tags are
-  removed before the text goes to the model.
-- **Every policy line is accounted for.** [policy-mapping.md](policy-mapping.md)
-  lists each policy line as instructions, code, replaced, not in v1, dropped
-  or context, and each addition with its reason. A test fails if a policy
-  line is unmapped, an instruction has no source or cites a line the mapping
-  gives to something else, an addition is unlisted, or `main_policy.md` no
-  longer matches its recorded hash.
-- **A judge model.** A script gives a model only the policy and our
-  instructions, not the mapping. It returns, for each policy rule, one of
-  kept, changed, dropped, plus any rule we added, quoting both documents.
-  Code then compares its findings with the mapping: a difference the mapping
-  does not declare fails the check. The judge runs on a different model from
-  the one that wrote the instructions, and its report is kept in `docs/`.
-  Run it with `make judge args="--model <provider:model>"`; `--dry-run`
-  prints the prompt and calls nothing.
-- **The judge is tested first.** It is run on copies of the instructions with
-  planted faults (an invented rule, a removed rule, a rule changed in
-  meaning). A judge that misses a planted fault is not trusted.
-- **Behaviour.** A rule enforced in code has a test. A rule left to the
-  instructions gets an eval case in v2, written from the policy text.
-- **The user reads both documents** before the instructions are used.
+### The one change of process
+
+The policy has the agent call `make_payment` after the customer accepts. Here
+the customer's recorded acceptance starts the payment, and a workflow charges
+and confirms it. Waiting for a payment to be confirmed has no fixed length
+and needs deadlines, retries and a parked state, which is a workflow's job
+and not a model's. The policy's intent, no payment without acceptance and no
+"paid" before PAID, is guaranteed in code.
+
+Lifting a suspension, refuelling data, changing plan and enabling roaming are
+not offered in v1; the agent explains what the account shows and transfers.
+
+### What code says, and what the agent says
+
+| Moment | Who speaks | Why |
+|---|---|---|
+| Customer accepts the request | Code: "I can see you accepted... processing now" | A recorded fact. Instant, free, and the agent is not woken while a payment is in progress |
+| Customer declines | Code: "nothing was charged. What would you like to do instead?" | The same |
+| Payment ended: paid, failed, or could not be confirmed | The agent, after reading the outcome with a tool | It may need to explain and offer a next step |
+| A parked payment is resolved by a person | The agent, in a new turn | The customer was told it could not be confirmed |
+
+Messages code writes for the model begin `[Automated message]`. They are
+ordinary user-role messages, because a model API has no other place for them,
+so the instructions tell the model they were not typed by the user and that
+facts are read with a tool.
 
 ## Clock
 

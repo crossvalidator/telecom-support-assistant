@@ -55,10 +55,13 @@ class Chat:
         found = await events.read(self.id)
         return [e for e in found if turn_id is None or e["workflow_id"] == turn_id]
 
-    async def system_turn(self, timeout: float = 30) -> dict[str, Any]:
-        """Wait for the turn the payment system starts once a payment has ended."""
+    async def system_turn(self, timeout: float = 30, written_by_code: bool = False) -> dict[str, Any]:
+        """Wait for a turn the system started: the agent's turn once a payment has ended, or a message code wrote itself."""
         for _ in range(int(timeout / 0.05)):
-            done = [t for t in (await self.view())["turns"] if t["origin"] == "system" and t["status"] in ENDED]
+            done = [
+                t for t in (await self.view())["turns"]
+                if t["origin"] == "system" and t["status"] in ENDED and (t["model"] is None) == written_by_code
+            ]  # fmt: skip
             if done:
                 return done[-1]
             await asyncio.sleep(0.05)

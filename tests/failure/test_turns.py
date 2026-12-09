@@ -64,7 +64,7 @@ async def test_interrupt_in_the_middle_of_a_reply_keeps_what_was_written(api):
 
     # The model's history holds the message, the half reply, and a note that it was interrupted.
     kept = saved_messages(turn_id)
-    assert "drip hello" in kept and turn["reply"] in kept and "The customer interrupted the previous turn" in kept
+    assert "drip hello" in kept and turn["reply"] in kept and "[Automated message] The user interrupted the previous turn" in kept
     # The conversation carries on, and the workflow ended normally: nothing is left running.
     assert (await chat.say("hello"))["status"] == "completed"
     assert workflow_row(turn_id)["status"] == "SUCCESS"
@@ -169,7 +169,7 @@ async def test_worker_dies_mid_turn_after_starting_a_payment_request(api, worker
     assert len(payment_requests("C1002")) == 1
     found = await chat.events()
     assert types(found).count("payment_request") == 1 and types(found).count("turn_start") == 1
-    assert tool_calls(found) == ["identify_customer", "get_bills", "start_bill_payment"]
+    assert tool_calls(found) == ["identify_customer", "get_bills", "send_payment_request"]
     assert step_names(turn_id)[: len(steps_before)] == steps_before
     assert workflow_row(turn_id) == {"status": "SUCCESS", "recovery_attempts": 2}
 

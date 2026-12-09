@@ -156,7 +156,7 @@ def customer_for_payment(conversation_id: str) -> dict[str, Any]:
     return {"outcome": "found", "customer_id": conversations.customer_of(conversation_id)}
 
 
-@DBOS.step(name="transfer_to_human", retries_allowed=True, max_attempts=3, interval_seconds=0.2)
+@DBOS.step(name="transfer_to_human_agents", retries_allowed=True, max_attempts=3, interval_seconds=0.2)
 async def record_transfer(conversation_id: str, turn_id: str, reason: str) -> dict[str, Any]:
     handoff_id = child_id(turn_id, "handoff")  # one handoff per turn, however many times this runs
 
@@ -238,7 +238,7 @@ async def get_payment_request(ctx: RunContext[Deps]) -> dict[str, Any]:
 
 
 @tools.tool
-async def start_bill_payment(ctx: RunContext[Deps], bill_id: str) -> dict[str, Any]:
+async def send_payment_request(ctx: RunContext[Deps], bill_id: str) -> dict[str, Any]:
     """Send the identified customer a payment request for one overdue bill. They approve or decline it themselves. Returns the request, or the reason it was refused."""
     # This function is run again after a crash, so it does nothing itself. It starts the payment
     # workflow, whose steps are fixed in code, and waits for it. The workflow's ID comes from the
@@ -270,7 +270,7 @@ async def start_bill_payment(ctx: RunContext[Deps], bill_id: str) -> dict[str, A
     return refused
 
 
-async def transfer_to_human(ctx: RunContext[Deps], reason: str) -> str:
+async def transfer_to_human_agents(ctx: RunContext[Deps], reason: str) -> str:
     """Hand the conversation to a human agent. Use only when the request cannot be handled with the other tools. Calling this ends your turn: the customer is told they are being transferred."""
     # Registered as an output function in turn.py: calling it ends the run, and what it returns is the reply.
     await record_transfer(ctx.deps.conversation_id, ctx.deps.turn_id, reason)

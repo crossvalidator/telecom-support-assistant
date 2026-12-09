@@ -221,6 +221,11 @@ class Control:
         )
         if not moved:
             raise Refused(409, "not_needs_attention")
+        # The customer was told the payment could not be confirmed. Now that it is settled, tell them.
+        await self.dbos.enqueue_async(
+            {"workflow_name": "report_payment_outcome", "queue_name": PAYMENTS_QUEUE, "workflow_id": child_id(request_id, f"report:{outcome}")},
+            request_id,
+        )  # fmt: skip
         return await asyncio.to_thread(self.payment_request, request_id)
 
     async def sweep(self) -> str:

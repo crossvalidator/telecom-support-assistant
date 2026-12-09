@@ -122,7 +122,7 @@ class Session:
         if kind == "turn_start":
             self.streamed = False
             if data["origin"] == "system":
-                dim("(the payment system tells the assistant the payment has ended)")
+                dim("(automated message to the assistant: the payment request has ended)")
         elif kind == "model_text":
             self.speak(data["text"])
         elif kind == "step_reset":
@@ -135,6 +135,10 @@ class Session:
         elif kind == "tool_result":
             result = data["result"] if isinstance(data["result"], dict) else {}
             dim(f"  <- {result.get('outcome', 'done')}" + (f" ({result['reason']})" if result.get("reason") else ""))
+        elif kind == "assistant_message":  # written by code, not by the model
+            self.line()
+            self.speak(data["text"])
+            self.line()
         elif kind == "handoff":
             self.line()
             dim(f"(handoff recorded: {data['reason']})")
@@ -216,8 +220,11 @@ class Session:
             console.print(f"[red]Not accepted: {reply.text}[/red]")
             return
         dim(f"(you chose to {decision})")
-        # The payment workflow reports the outcome, then gives the assistant a turn to explain it.
-        await self.follow(lambda e: e["type"] == "turn_end" and e["data"].get("origin") == "system")
+        if decision == "decline":
+            await self.follow(lambda e: e["type"] == "assistant_message")
+        else:
+            # The payment workflow reports the outcome, then gives the assistant a turn to explain it.
+            await self.follow(lambda e: e["type"] == "turn_end" and e["data"].get("origin") == "system")
 
     async def ask_decision(self, request: dict[str, Any], scripted: str | None = None) -> None:
         usable = [m for m in request["payment_methods"] if m["usable"]]

@@ -61,8 +61,8 @@ from pydantic_ai.usage import RunUsage, UsageLimits
 from .. import conversations, events, telecom
 from ..config import settings
 from ..observability import logs
-from . import citations, fake_model, instructions
-from .tools import Deps, tools, transfer_to_human
+from . import citations, fake_model, instructions, statements
+from .tools import Deps, tools, transfer_to_human_agents
 
 log = logging.getLogger("telco.agent")
 
@@ -77,9 +77,8 @@ class LimitReached(Exception):
 INTERRUPTED = "interrupted_by_customer"
 
 # What the model is told, at the end of a turn that gave no finished reply, so the next turn knows why.
-NOTICE = "[System notice, written by the support system and not by the customer] {what}"
 WHY_NO_REPLY = {
-    "cancelled": "The customer interrupted the previous turn. Anything written of the reply before that is above; the rest was never sent.",
+    "cancelled": "The user interrupted the previous turn. Anything written of the reply before that is above; the rest was never sent.",
     "stopped": "The previous turn was stopped before a reply because it reached a limit on its work.",
     "failed": "The previous turn ended with an internal error before a reply.",
 }
@@ -253,8 +252,8 @@ try:
         build_model(),
         name="support_agent",
         deps_type=Deps,
-        # Plain text, or a transfer. Calling transfer_to_human ends the run and its fixed message is the reply.
-        output_type=[str, ToolOutput(transfer_to_human, name="transfer_to_human")],
+        # Plain text, or a transfer. Calling transfer_to_human_agents ends the run and its fixed message is the reply.
+        output_type=[str, ToolOutput(transfer_to_human_agents, name="transfer_to_human_agents")],
         toolsets=[tools],
         retries={"tools": 1, "output": settings.reply_max_retries},
         model_settings={"timeout": settings.model_timeout_seconds},
@@ -381,5 +380,5 @@ def _kept(job: dict[str, Any], new: list[ModelMessage], status: str) -> list[Mod
     asked = any(isinstance(part, UserPromptPart) and part.content == job["text"] for message in kept for part in message.parts)
     if not asked:  # stopped before the first model call: the message itself must not be lost
         kept.insert(0, ModelRequest(parts=[UserPromptPart(job["text"])]))
-    kept.append(ModelRequest(parts=[UserPromptPart(NOTICE.format(what=WHY_NO_REPLY[status]))]))
+    kept.append(ModelRequest(parts=[UserPromptPart(statements.automated(WHY_NO_REPLY[status]))]))
     return kept

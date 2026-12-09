@@ -14,8 +14,6 @@ RUN python -c "import os; from fastembed import TextEmbedding; m = TextEmbedding
 ENV HF_HUB_OFFLINE=1
 
 COPY sql ./sql
-COPY docs ./docs
-COPY scripts ./scripts
 COPY data ./data
 COPY src ./src
 COPY tests ./tests

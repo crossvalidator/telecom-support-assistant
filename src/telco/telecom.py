@@ -117,7 +117,9 @@ def lines(customer_id: str) -> list[dict[str, Any]]:
         "SELECT l.line_id, l.phone_number, l.status, l.plan_id, p.name AS plan_name, p.data_limit_gb, p.price_per_month, "
         "p.data_refueling_price_per_gb, l.data_used_gb, l.data_refueling_gb, l.roaming_enabled, l.contract_end_date, "
         "l.last_plan_change_date, l.last_sim_replacement_date, l.suspension_start_date, l.device_id, d.device_type, "
-        "d.model AS device_model, d.is_esim_capable "
+        "d.model AS device_model, d.imei AS device_imei, d.is_esim_capable AS device_is_esim_capable, "
+        "d.activated AS device_activated, d.activation_date AS device_activation_date, "
+        "d.last_esim_transfer_date AS device_last_esim_transfer_date "
         "FROM telecom.lines l JOIN telecom.plans p USING (plan_id) LEFT JOIN telecom.devices d USING (device_id) "
         "WHERE l.customer_id = %s ORDER BY l.line_id",
         (customer_id,),

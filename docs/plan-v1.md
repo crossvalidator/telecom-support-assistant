@@ -19,7 +19,7 @@ Dockerfile               also downloads the embedding model into the image
 docker-compose.yml  Makefile  pyproject.toml  README.md  CLAUDE.md
 data/                    db.toml, main_policy.md, tech_support_manual.md, unchanged
                          docs.toml: which documents to ingest, with title and source URL
-docs/                    design-v1.md, plan-v1.md, policy-mapping.md
+docs/                    design-v1.md, plan-v1.md, policy-edits.md
 sql/schema.sql           every table; safe to run again
 src/telco/
   config.py              settings from the environment
@@ -45,9 +45,9 @@ src/telco/
     provider.py          HTTP client for the payment provider
     workflows.py         request_payment, settle_payment, sweep_payment_requests
   agent/
-    instructions.md      our instructions, each rule with its policy source
-    instructions.py      load them, strip the source tags, fill in time and identity
-    policy_check.py      mapping checks, the judge's prompt, planted faults
+    instructions.md      the policy word for word, with the edits in docs/policy-edits.md
+    instructions.py      load them, fill in time and identity
+    statements.py        messages code writes itself, and the automated-message marker
     tools.py             the nine tools, each one saved step
     citations.py         check cited sections against retrieved ones
     turn.py              agent_turn workflow: load history, run, save
@@ -57,7 +57,6 @@ src/telco/
   worker.py              the only process that runs workflows
   provider_mock/         the fake payment provider: app.py, faults.py, db.py
   cli.py                 chat, demo, show, fault
-scripts/judge_policy.py  the judge model check
 logs/                    written at run time, not committed
 tests/                   unit, provider, payments, knowledge, agent, api, failure
 ```
@@ -97,7 +96,7 @@ conversation's next turn only when its current one has finished.
 number, so tools that run in parallel inside one workflow could be matched to
 the wrong saved result after a crash. The agent runs one tool call at a time,
 which removes the problem and is also the policy's own rule. Each tool is one
-step in the turn's workflow, and `start_bill_payment` starts the request
+step in the turn's workflow, and `send_payment_request` starts the request
 workflow as a direct child.
 
 **Streaming.** The model-call step publishes text deltas to the Redis stream.
@@ -242,7 +241,7 @@ model to build or test.
 | 2 | Payment workflows, state machine, expiry sweep, decision endpoint | Every row of the design note's failure and idempotency tables as a test, including killing the worker mid-charge. No model involved |
 | 3 | Knowledge: chunking, ingestion, embeddings, full-text, dense, merge, fallback | Tests: the manual gives the expected chunks and anchors; a second ingestion embeds nothing; known questions return the expected section; dense switched off still answers |
 | 4 | Conversations API, turn workflow, tools, identification, SSE, limits, citation check, fake model, CLI | The three journeys end to end on the fake model; SSE resume; a worker kill mid-turn |
-| 5 | Instructions written from the policy, mapping file and its test, judge script with planted faults | Mapping test passes; judge catches every planted fault; its report on the real instructions is saved. One small paid run, estimated first |
+| 5 | Instructions: the policy word for word with listed edits; tool names from the policy; messages written by code | A test fails if a policy line outside the listed edits is missing |
 | 6 | Demo commands, logging pass, README with setup and a failure walkthrough, design note brought up to date | A clean clone on a second machine or fresh directory runs every README command |
 
 ## Tests

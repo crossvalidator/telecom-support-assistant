@@ -33,8 +33,8 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from ..config import settings
+from .statements import MARKER
 
-SYSTEM_NOTICE = "[System notice"
 RETRY_FEEDBACK = "<pyai:retry_feedback>"
 
 CUSTOMER_ID = re.compile(r"\b(C\d{4})\b", re.IGNORECASE)
@@ -81,7 +81,8 @@ class Seen:
     """What the conversation holds so far, as the model would read it."""
 
     def __init__(self, messages: list[ModelMessage]) -> None:
-        self.texts: list[str] = []  # what the customer (or a system notice) said, oldest first
+        self.texts: list[str] = []  # what the customer said, oldest first
+        self.automated: str | None = None  # the automated message this turn started from, if it did
         self.returns: list[tuple[str, Any]] = []  # tool results since the latest of those
         self.identified = False
         self.rejected = False  # the previous reply in this turn was sent back
@@ -90,7 +91,10 @@ class Seen:
                 if part.part_kind == "user-prompt" and isinstance(part.content, str):
                     if RETRY_FEEDBACK in part.content:
                         self.rejected = True
+                    elif part.content.startswith(MARKER):
+                        self.automated, self.returns, self.rejected = part.content, [], False
                     else:
+                        self.automated = None
                         self.texts.append(part.content)
                         self.returns, self.rejected = [], False
                 elif part.part_kind == "tool-return":
@@ -125,13 +129,13 @@ def money(amount: float) -> str:
 
 async def agent(messages: list[ModelMessage], info: AgentInfo) -> Out:
     seen = Seen(messages)
-    text = seen.text
+    text = "" if seen.automated else seen.text  # a turn started by the system has no words of the customer's to act on
     lowered = text.lower()
-    identified = seen.identified or "Customer identified: yes" in (info.instructions or "")
+    identified = seen.identified or "The user has been identified as" in (info.instructions or "")
 
     if "slow" in lowered and not seen.returns:
         await asyncio.sleep(settings.fake_slow_seconds)
-    if "stall" in lowered and seen.returns and seen.returns[-1][0] == "start_bill_payment":
+    if "stall" in lowered and seen.returns and seen.returns[-1][0] == "send_payment_request":
         await asyncio.sleep(settings.fake_slow_seconds)
     if "flaky" in lowered and not seen.returns:
         status = DBOS.step_status
@@ -149,7 +153,7 @@ async def agent(messages: list[ModelMessage], info: AgentInfo) -> Out:
         return
 
     # Code tells the agent a payment has ended. The outcome itself is read from the database, not from the notice.
-    if text.startswith(SYSTEM_NOTICE):
+    if seen.automated is not None:
         found = seen.result("get_payment_request")
         if found is None:
             yield call("get_payment_request")
@@ -160,7 +164,7 @@ async def agent(messages: list[ModelMessage], info: AgentInfo) -> Out:
 
     intent, asked = seen.intent()
     if intent == "human":
-        yield call("transfer_to_human", reason=asked)
+        yield call("transfer_to_human_agents", reason=asked)
         return
 
     if intent in NEEDS_CUSTOMER and not identified:
@@ -169,7 +173,7 @@ async def agent(messages: list[ModelMessage], info: AgentInfo) -> Out:
         if tried is None and given:
             yield call("identify_customer", **given)
         elif tried is not None and tried.get("outcome") == "too_many_attempts":
-            yield call("transfer_to_human", reason="could not be identified")
+            yield call("transfer_to_human_agents", reason="could not be identified")
         elif tried is not None:
             yield "I could not find an account matching that. "
             yield "Please check the phone number, customer ID, or full name and date of birth."
@@ -266,7 +270,7 @@ async def manual(seen: Seen, asked: str) -> Out:
 
 
 async def pay(seen: Seen, asked: str) -> Out:
-    started = seen.result("start_bill_payment")
+    started = seen.result("send_payment_request")
     if started is not None:
         if started["outcome"] == "created":
             request = started["request"]
@@ -287,12 +291,12 @@ async def pay(seen: Seen, asked: str) -> Out:
         return
     named = re.search(r"\b(B\d{4})\b", asked, re.IGNORECASE)
     if named:
-        yield call("start_bill_payment", bill_id=named.group(1).upper())
+        yield call("send_payment_request", bill_id=named.group(1).upper())
         return
     overdue = [bill for bill in found["bills"] if bill["status"] == "Overdue"]
     waiting = [bill for bill in found["bills"] if bill["status"] == "Awaiting Payment"]
     if overdue:
-        yield call("start_bill_payment", bill_id=overdue[0]["bill_id"])
+        yield call("send_payment_request", bill_id=overdue[0]["bill_id"])
     elif waiting:
         yield f"Bill {waiting[0]['bill_id']} already has a payment request waiting for your approval."
     else:
@@ -309,9 +313,9 @@ def payment_outcome(found: dict[str, Any]) -> list[str]:
     if status == "declined":
         return [f"You declined the payment request, so nothing was charged. Bill {bill} is still overdue."]
     if status == "failed" and request["reason"] == "card_declined":
-        return [f"The payment was declined by your payment provider, so nothing was charged. Bill {bill} is still overdue."]
+        return [f"The payment was declined by your payment provider, so nothing was charged. Bill {bill} is still overdue. ", "Would you like me to send a new payment request?"]
     if status == "failed":
-        return [f"The payment could not be made and nothing was charged. Bill {bill} is still overdue."]
+        return [f"The payment could not be made and nothing was charged. Bill {bill} is still overdue. ", "Would you like me to send a new payment request?"]
     if status == "needs_attention":
         return ["We could not confirm whether the payment went through. ", "A member of staff will check it. Please do not pay again."]
     if status == "expired":

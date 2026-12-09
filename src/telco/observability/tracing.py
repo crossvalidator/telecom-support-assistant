@@ -6,7 +6,7 @@ message makes one tree, across three processes:
     POST /conversations/{id}/messages      the API (FastAPI)
       agent_turn                           the workflow, in the worker (DBOS)
         chat fake-agent                    a model call (Pydantic AI)
-        running tool: start_bill_payment   a tool call (Pydantic AI)
+        running tool: send_payment_request   a tool call (Pydantic AI)
           request_payment                  the payment workflow and its steps (DBOS)
 
 The settle workflow adds the call to the payment provider (httpx) and the

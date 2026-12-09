@@ -166,6 +166,26 @@ def finish_turn(
         return True
 
 
+def record_statement(
+    *, turn_id: str, conversation_id: str, idempotency_key: str, text: str, reply: str, messages: list[Any]
+) -> bool:
+    """Save a turn that code wrote itself: no model ran, and it is complete from the start. False if it already exists."""
+    with db.transaction() as conn:
+        created = conn.execute(
+            "INSERT INTO support.turns (turn_id, conversation_id, origin, idempotency_key, request_hash, text, status, reply, "
+            "started_at, finished_at) VALUES (%s, %s, 'system', %s, %s, %s, 'completed', %s, now(), now()) "
+            "ON CONFLICT DO NOTHING RETURNING turn_id",
+            (turn_id, conversation_id, idempotency_key, text_hash(text), text, reply),
+        ).fetchone()
+        if created is None:
+            return False
+        conn.execute(
+            "INSERT INTO support.messages (turn_id, conversation_id, messages) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+            (turn_id, conversation_id, Jsonb(messages)),
+        )
+        return True
+
+
 def public_turn(row: dict[str, Any]) -> dict[str, Any]:
     """A turn as plain data, for the API."""
     return {

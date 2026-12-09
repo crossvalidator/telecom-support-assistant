@@ -25,6 +25,12 @@ def test_lines_carry_facts_worked_out_from_the_scenario_clock(seeded):
     lines = {line["line_id"]: line for line in telecom.lines("C1001")}
     assert lines["L1001"]["plan_name"] == "Basic Plan" and lines["L1001"]["contract_ended"] is False
     assert all(isinstance(line["data_used_gb"], float) for line in lines.values())
+    # Every device field the policy lists is returned.
+    device = {key for key in lines["L1001"] if key.startswith("device_")}
+    assert device == {
+        "device_id", "device_type", "device_model", "device_imei", "device_is_esim_capable", "device_activated",
+        "device_activation_date", "device_last_esim_transfer_date",
+    }  # fmt: skip
     bills = telecom.bills("C1002")
     assert [(b["bill_id"], b["status"], b["total_due"]) for b in bills] == [("B1004", "Paid", 425.0), ("B1005", "Overdue", 425.0)]
     assert bills[0]["line_items"][0]["item_type"] == "Plan Charge"

@@ -29,6 +29,7 @@ from typing import Any, Awaitable, Callable
 from dbos import DBOS, SetEnqueueOptions, SetWorkflowID
 
 from .. import conversations, db, events, jobs, telecom
+from ..agent import statements
 from ..config import settings
 from ..ids import child_id, step_key
 from ..observability import logs
@@ -118,29 +119,56 @@ def summary(request: dict[str, Any]) -> dict[str, Any]:
 
 # The text of the turn the agent gets when a payment has ended. It carries no outcome: the agent
 # reads that from the database with a tool, so nobody can fake a payment by typing these words.
-OUTCOME_NOTICE = (
-    "[System notice, written by the payment system and not by the customer] The payment request for bill "
-    "{bill_id} has ended. Call get_payment_request and tell the customer the outcome."
-)
+OUTCOME = "The payment request for bill {bill_id} has ended. Read the outcome with get_payment_request and tell the user."
+
+# What code itself tells the customer the moment their answer is recorded. No model is involved:
+# these state a fact, and the agent is not woken while a payment is being processed.
+ACCEPTED = ("The user accepted the payment request for bill {bill_id} in their app.",
+            "I can see you accepted the payment request for bill {bill_id}. I'm processing the payment now.")  # fmt: skip
+DECLINED = ("The user declined the payment request for bill {bill_id} in their app. Nothing was charged.",
+            "I can see you declined the payment request for bill {bill_id}, so nothing was charged. What would you like to do instead?")  # fmt: skip
+
+
+@DBOS.step(name="tell_customer", retries_allowed=True, max_attempts=3, interval_seconds=0.2)
+async def tell_customer(request: dict[str, Any], answer: str) -> None:
+    """Say, in the conversation, that the customer's answer was seen. Written by code, saved as a finished turn."""
+    conversation_id = request["conversation_id"]
+    if conversation_id is None:
+        return
+    happened, said = (text.format(bill_id=request["bill_id"]) for text in (ACCEPTED if answer == "accepted" else DECLINED))
+    turn_id = child_id(request["request_id"], f"answer:{answer}")
+    await asyncio.to_thread(
+        statements.record, turn_id=turn_id, conversation_id=conversation_id,
+        key=f"payment-answer:{request['request_id']}:{answer}", happened=happened, said=said,
+    )  # fmt: skip
+    await events.from_step(conversation_id, "assistant_message", {"turn_id": turn_id, "text": said})
 
 
 @DBOS.step(name="open_outcome_turn")
 async def open_outcome_turn(request: dict[str, Any]) -> dict[str, Any]:
-    """Record the turn in which the agent reports a payment's outcome. Its ID comes from the request's, so it is made once."""
-    request_id = request["request_id"]
+    """Record the turn in which the agent reports a payment's outcome.
+
+    Its ID comes from the request's ID and the outcome, so it is made once per
+    outcome: a request parked for a person and later resolved is reported twice,
+    once each.
+    """
+    request_id, status = request["request_id"], request["status"]
     job = jobs.agent_turn(
-        conversation_id=request["conversation_id"], turn_id=child_id(request_id, "outcome-turn"),
-        text=OUTCOME_NOTICE.format(bill_id=request["bill_id"]), origin="system",
+        conversation_id=request["conversation_id"], turn_id=child_id(request_id, f"outcome-turn:{status}"),
+        text=statements.automated(OUTCOME.format(bill_id=request["bill_id"])), origin="system",
     )  # fmt: skip
     await asyncio.to_thread(
         conversations.create_turn, turn_id=job["turn_id"], conversation_id=job["conversation_id"], origin="system",
-        idempotency_key=f"payment-outcome:{request_id}", text=job["text"],
+        idempotency_key=f"payment-outcome:{request_id}:{status}", text=job["text"],
     )  # fmt: skip
     return job
 
 
 async def report(request: dict[str, Any]) -> None:
-    """Publish a payment's outcome, and give the agent a turn to explain it to the customer."""
+    """Publish a payment's outcome, and give the agent a turn to explain it to the customer.
+
+    This is the only point at which a payment wakes the agent: when it has ended.
+    """
     conversation_id = request["conversation_id"]
     await emit(conversation_id, "payment_result", request)
     if conversation_id is None:
@@ -303,7 +331,9 @@ async def settle_payment(request_id: str) -> dict[str, Any]:
             return request
         conversation_id = request["conversation_id"]
         if request["status"] == "declined":
-            await report(request)
+            # Nothing to process and nothing to explain: code says so, and the agent is not woken.
+            await emit(conversation_id, "payment_result", request)
+            await tell_customer(request, "declined")
             return request
         if request["status"] not in ("approved", "charging"):
             return request  # already settled
@@ -314,10 +344,21 @@ async def settle_payment(request_id: str) -> dict[str, Any]:
             await report(result)
             return result
 
+        await tell_customer(request, "accepted")
         await emit(conversation_id, "payment_progress", {"request_id": request_id, "status": "charging"})
         result = await finish(request_id, await _charge(request))
         await report(result)
         return result
+
+
+@DBOS.workflow(name="report_payment_outcome")
+async def report_payment_outcome(request_id: str) -> dict[str, Any]:
+    """Tell the conversation about an outcome that a person, not the charge workflow, recorded."""
+    with logs.bind(payment_request_id=request_id, workflow_id=DBOS.workflow_id):
+        request = await load_request(request_id)
+        if request["outcome"] == "found":
+            await report(request)
+        return request
 
 
 # ---------------------------------------------------------------- sweep
