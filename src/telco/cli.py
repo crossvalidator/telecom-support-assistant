@@ -303,6 +303,10 @@ async def demo(api: httpx.AsyncClient, name: str) -> None:
             session = await new_session(api)
         elif action == "decide":
             request = await session.open_request()
+            if request is None:  # a real model may ask before sending the request; the scripted one does not
+                console.print("[bold]you[/bold] Yes, please send the payment request.")
+                await session.say("Yes, please send the payment request.")
+                request = await session.open_request()
             if request is None:
                 console.print("[red]No payment request is waiting. Run `make reset` to put the bill back to Overdue.[/red]")
                 return

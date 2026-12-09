@@ -254,9 +254,13 @@ try:
         deps_type=Deps,
         # Plain text, or a transfer. Calling transfer_to_human_agents ends the run and its fixed message is the reply.
         output_type=[str, ToolOutput(transfer_to_human_agents, name="transfer_to_human_agents")],
+        # The same text for every customer and every turn, so a provider can cache it along with the tools.
+        instructions=instructions.static(),
         toolsets=[tools],
         retries={"tools": 1, "output": settings.reply_max_retries},
-        model_settings={"timeout": settings.model_timeout_seconds},
+        # cache: the library marks the tools, the static instructions and the growing conversation for the
+        # provider's prompt cache (explicit breakpoints for Anthropic; OpenAI caches long prompts itself).
+        model_settings={"timeout": settings.model_timeout_seconds, "cache": True},
         capabilities=[
             Guard(),
             DBOSDurability(
@@ -280,8 +284,8 @@ except Exception as error:  # a real model with no key
 
 @assistant.instructions
 async def instructions_for_this_turn(ctx: RunContext[Deps]) -> str:
-    """The instructions written from the policy, with the current time and who the conversation row says this is."""
-    return instructions.render(ctx.deps.customer)
+    """The one line that changes: who the conversation row says this is. It comes after the static instructions."""
+    return instructions.identity(ctx.deps.customer)
 
 
 @assistant.output_validator
@@ -351,7 +355,8 @@ async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
         ended["references"] = citations.references(said, sections)
     ended["usage"] = {
         "model_calls": usage.requests, "tool_calls": usage.tool_calls, "input_tokens": usage.input_tokens,
-        "output_tokens": usage.output_tokens,
+        "output_tokens": usage.output_tokens, "cache_read_tokens": usage.cache_read_tokens,
+        "cache_write_tokens": usage.cache_write_tokens,
     }  # fmt: skip
     return await finish_turn(job, ended, ModelMessagesTypeAdapter.dump_python(new, mode="json"))
 

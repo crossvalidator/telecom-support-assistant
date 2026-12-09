@@ -22,14 +22,29 @@ def source() -> str:
     return PATH.read_text()
 
 
-def render(customer: dict[str, str] | None = None) -> str:
-    """The instructions as the model sees them at the start of a turn."""
-    identified = (
-        f"The user has been identified as {customer['full_name']}, customer ID {customer['customer_id']}."
-        if customer
-        else "The user has not been identified yet."
-    )
+IDENTITY = "{identified}"
+
+
+def static() -> str:
+    """Everything that is the same for every customer and every turn. This is the part a provider can cache.
+
+    The time is filled in from the scenario clock, which is a fixed setting, so it does not vary between requests.
+    """
     now = scenario_now()
     offset = now.strftime("%z")
     stamp = f"{now:%Y-%m-%d %H:%M:%S} UTC{offset[:3]}:{offset[3:]}"
-    return source().replace("{now}", stamp).replace("{identified}", identified).strip()
+    text = source().replace("{now}", stamp)
+    assert text.rstrip().endswith(IDENTITY), "the identity line must be the last line of instructions.md"
+    return text.rstrip()[: -len(IDENTITY)].rstrip()
+
+
+def identity(customer: dict[str, str] | None = None) -> str:
+    """The one line that differs between conversations: who the conversation row says the customer is."""
+    if customer:
+        return f"The user has been identified as {customer['full_name']}, customer ID {customer['customer_id']}."
+    return "The user has not been identified yet."
+
+
+def render(customer: dict[str, str] | None = None) -> str:
+    """The instructions as the model sees them at the start of a turn: the static part, then the identity line."""
+    return f"{static()}\n{identity(customer)}"
