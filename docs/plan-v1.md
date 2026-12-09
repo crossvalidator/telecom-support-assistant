@@ -275,3 +275,9 @@ A document written at the end lists the improvements still open. Noted so far:
   section's introduction alongside a matching sub-section, and the base
   embedding model against the small one. Each is tried against the retrieval
   eval, not by feel.
+- Prompt caching: the system prompt should be identical for every request.
+  Today the line saying who the customer is sits at the very end of it, so
+  everything before it can be cached, but it still precedes the conversation.
+  The better place is a message appended after the latest turn (a system-role
+  message where the model supports one). The time line is filled from a fixed
+  setting and never changes; with a real clock it would move the same way.
