@@ -31,7 +31,7 @@ fault:     ## make the mock payment provider misbehave: make fault f="charges.cr
 	docker compose --profile cli run --rm cli fault $(f)
 
 judge:     ## compare the instructions with the policy using a judge model: make judge args="--dry-run" (free) or args="--model openai:gpt-5" (paid)
-	docker compose --profile cli run --rm --no-deps -e OPENAI_API_KEY -e ANTHROPIC_API_KEY -v ./docs:/app/docs --entrypoint python cli scripts/judge_policy.py $(args)
+	docker compose --profile cli run --rm --no-deps -e OPENAI_API_KEY -e ANTHROPIC_API_KEY -v "$(CURDIR)/docs:/app/docs" --entrypoint python cli scripts/judge_policy.py $(args)
 
 psql:      ## a SQL prompt on the platform database
 	docker compose exec postgres psql -U postgres -d platform
