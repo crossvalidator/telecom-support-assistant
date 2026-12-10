@@ -36,13 +36,13 @@ each cell below can be checked against the conversation it came from.
 
 | Model | Tier | Passed | Model calls | Input tokens | Output tokens | Input read from cache | Answers with two tool calls | Estimated cost |
 |---|---|---|---|---|---|---|---|---|
-| Claude Haiku 5.5 | cheap | 11 of 12 | 66 | 303,896 | 7,258 | 85% | 1 | $0.012 |
-| gpt-6-luna | cheap | 12 of 12 | 66 | 178,374 | 3,792 | 89% | 1 | $0.006 |
-| qwen4-35b-a3b | cheap | 12 of 12 | 69 | 236,461 | 7,110 | 54% | 5 | $0.006 |
-| Claude Sonnet 5.5 | medium | 12 of 12 | 66 | 319,976 | 6,523 | 87% | 4 | $0.194 |
-| gpt-6.2-sol (re-run after the fix) | medium | 11 of 12 | 68 | 195,449 | 2,254 | 86% | 0 | $0.122 |
-| gpt-6.2-sol (first run) | medium | 1 of 12 | 173 | 468,261 | 5,047 | 92% | 0 | $0.224 |
-| qwen3.8-2.4t-a95b | medium | 12 of 12 | 62 | 211,971 | 8,895 | 63% | 3 | $0.477 |
+| Claude Haiku 5.5 | smaller | 11 of 12 | 66 | 303,896 | 7,258 | 85% | 1 | $0.012 |
+| gpt-6-luna | smaller | 12 of 12 | 66 | 178,374 | 3,792 | 89% | 1 | $0.006 |
+| qwen4-35b-a3b | smaller | 12 of 12 | 69 | 236,461 | 7,110 | 54% | 5 | $0.006 |
+| Claude Sonnet 5.5 | larger | 12 of 12 | 66 | 319,976 | 6,523 | 87% | 4 | $0.194 |
+| gpt-6.2-sol (re-run after the fix) | larger | 11 of 12 | 68 | 195,449 | 2,254 | 86% | 0 | $0.122 |
+| gpt-6.2-sol (first run) | larger | 1 of 12 | 173 | 468,261 | 5,047 | 92% | 0 | $0.224 |
+| qwen3.8-2.4t-a95b | larger | 12 of 12 | 62 | 211,971 | 8,895 | 63% | 3 | $0.477 |
 
 All runs together, including the re-run: about $1.04.
 
@@ -113,10 +113,12 @@ that was not overdue, transferred after repeated failed identification and
 for a plan change, reported a declined card as "nothing was charged", and
 said a bill was paid only after reading the outcome.
 
-**The cheapest models were enough.** gpt-6-luna and Qwen4-35B-A3B passed all
-twelve, and Claude Haiku 5.5 passed eleven, each for about one cent or less
-across all twelve conversations. The medium models cost 15 to 80 times more
-and did no better on these conversations.
+**What each size of model cost.** The three smaller models passed twelve,
+twelve and eleven of the twelve conversations, each for about one cent or
+less in total. The three larger models passed twelve, twelve and eleven
+(after the fix described above), for between 12 and 48 cents each. With one
+run per conversation, this is not enough to say which size is the better
+choice; that needs repeated, scored runs.
 
 **One model failed almost everything on the first run, and the cause was in
 our instructions.** gpt-6.2-sol looped on the identify tool because a line in

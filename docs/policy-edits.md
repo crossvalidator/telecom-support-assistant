@@ -18,10 +18,10 @@ tool".
 | 110-111 | The user checks requests with `check_payment_request`; if they accept, the agent calls `make_payment` | The user accepts or declines in their app; the payment system then makes the payment; the agent is told when it has ended and reads the outcome | The one real change of process. See below |
 | 113 | Check the bill is PAID before telling the user | Kept word for word. Added around it: how the agent learns the outcome, and what to say when a payment fails, cannot be confirmed, or was declined | The policy does not say what to do when a payment does not go through |
 | 117 | The send tool does not check that the bill is overdue | Our tool refuses a bill that is not overdue; the agent should still check | Our tool enforces the rule the policy asks the agent to remember |
-| 125-128 | The agent may lift a suspension once overdue bills are paid, but not if the contract has ended | The same two rules as facts; lifting a suspension is not available, so the agent explains and transfers | Not offered in v1 |
-| 133, 135-138 | The agent can refuel data: ask how much, confirm the price, apply | Refuelling and its 2 GB limit as facts; not available, so the agent transfers | Not offered in v1 |
-| 142-149 | The agent can change a plan, in six steps | The agent can list plans and prices; changing is not available, so it transfers | Not offered in v1 |
-| 155 | If roaming is off for a travelling user, enable it at no cost | The agent checks; enabling is not available, so it transfers | Not offered in v1 |
+| 125-128 | The agent may lift a suspension once overdue bills are paid, but not if the contract has ended | The same two rules as facts; lifting a suspension is not available, so the agent explains and transfers | Not offered; see below |
+| 133, 135-138 | The agent can refuel data: ask how much, confirm the price, apply | Refuelling and its 2 GB limit as facts; not available, so the agent transfers | Not offered; see below |
+| 142-149 | The agent can change a plan, in six steps | The agent can list plans and prices; changing is not available, so it transfers | Not offered; see below |
+| 155 | If roaming is off for a travelling user, enable it at no cost | The agent checks; enabling is not available, so it transfers | Not offered; see below |
 
 ## The payment step we changed, and why
 
@@ -48,17 +48,25 @@ The policy comes from a benchmark built to test whether an agent follows
 procedures, so its tools leave the checking to the agent on purpose. A
 production system puts those checks in the tools.
 
+## The four actions not offered
+
+The policy lets the agent lift a suspension, refuel data, change a plan and
+enable roaming. This system does not have tools for those. The instructions
+keep the policy's rules about them as facts, so the agent can explain what
+the account shows, and tell it to transfer the user to a human agent. Each
+would be a tool with its own checks in code, following the payment pattern.
+
 ## The added section
 
 "In this system", at the end of the instructions, covers what the policy does
 not mention:
 
-- **Who the agent is talking to:** identify before using any other tool, and
-  `get_customer` says who the conversation is bound to. Nothing about the
-  conversation is written into the instructions, so they are identical for
-  every request.
 - **Automated messages:** a user-role message beginning `[Automated message]`
   was written by the system, not typed by the user. It says something
   happened; facts are still read with a tool.
 - **The support manual:** search it, guide the user one step at a time, and
   cite sections by their marker.
+- **Who the agent is talking to:** identify before using any other tool, and
+  `get_customer` says who the conversation is bound to. Nothing about the
+  conversation is written into the instructions, so they are identical for
+  every request.

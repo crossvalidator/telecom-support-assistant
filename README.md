@@ -48,10 +48,13 @@ MODEL_AGENT=openrouter:qwen/qwen4-35b-a3b
 OPENROUTER_API_KEY=
 ```
 
-All twelve demos on any of these cost about one cent. The medium models
-`anthropic:claude-sonnet-5-5`, `openai:gpt-6.2-sol` and
-`openrouter:qwen/qwen3.8-2.4t-a95b` have also been run on every demo; the
-results are in [docs/model-runs/](docs/model-runs/README.md).
+These are the smaller model from each provider. Running all twelve demos
+costs about one cent in total on any one of them.
+
+The larger models `anthropic:claude-sonnet-5-5`, `openai:gpt-6.2-sol` and
+`openrouter:qwen/qwen3.8-2.4t-a95b` have also been run on every demo, at
+roughly 10 to 50 cents for all twelve. The results are in
+[docs/model-runs/](docs/model-runs/README.md).
 
 **3. Start everything.**
 

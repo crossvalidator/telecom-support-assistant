@@ -2,7 +2,7 @@
 
 Status: built. The short version is the [design note](../DESIGN.md); this is the full detail behind it.
 
-## What v1 does
+## What it does
 
 A customer chats through a CLI. The assistant identifies them as the policy
 requires, answers account questions from the database, answers troubleshooting
@@ -154,8 +154,8 @@ The model writes only a marker; code turns it into the link and sends back a
 reply that cites a section the search did not return. A reply that cites
 nothing after a search found sections is sent back once: the model may then
 cite, or say the manual does not cover the question. Code cannot tell which is
-right, so the second reply stands, and the v2 evals measure how often a real
-model gets it right.
+right, so the second reply stands. How often a real model gets it right is a
+question for scored evals, which are future work.
 
 ## Troubleshooting
 
@@ -169,7 +169,7 @@ Each step cites its section.
 
 Where the manual points at account data (line suspended, data limit reached,
 roaming not enabled on the line), the agent checks it with its read tools.
-Where the fix is an account action outside v1, or the manual says to escalate
+Where the fix is an account action the agent cannot take, or the manual says to escalate
 (a locked SIM), the agent transfers to a human.
 
 ## Payment flow
@@ -278,7 +278,7 @@ The charge is one call with no separate hold, so there is little to undo.
   seen it after the last round, nothing was charged and the request fails.
   Cannot ask: `needs_attention`, closed later by a person through an
   operator endpoint.
-- **No automatic refund in v1.** The bill's status and amount are re-checked
+- **No automatic refund.** The bill's status and amount are re-checked
   immediately before charging. If a charge ever lands on a bill that can no
   longer take it, the request is parked for a person.
 
@@ -364,7 +364,7 @@ and not a model's. The policy's intent, no payment without acceptance and no
 "paid" before PAID, is guaranteed in code.
 
 Lifting a suspension, refuelling data, changing plan and enabling roaming are
-not offered in v1; the agent explains what the account shows and transfers.
+not offered; the agent explains what the account shows and transfers.
 
 ### What code says, and what the agent says
 
@@ -391,19 +391,20 @@ rules use it. Operational timestamps and deadlines use real time.
 default is `fake`, a scripted model that plays the conversations by rule, so
 the demos and tests need no key and cost nothing.
 
-Six real models, a cheap and a medium one from each of Anthropic, OpenAI and
+Six real models, a smaller and a larger one from each of Anthropic, OpenAI and
 Qwen (open weights, through OpenRouter), have been run on twelve scripted
-conversations. The cheap ones were enough: two passed all twelve and one
-passed eleven, for about a cent each. Results, cost and transcripts are in
+conversations. The smaller ones passed twelve, twelve and eleven of the
+twelve, for about a cent each. Results, cost and transcripts are in
 [model-runs/](model-runs/README.md). That is one run per conversation, read
-by hand; a scored, repeated evaluation is v2.
+by hand, which is not enough to choose a model on; a scored, repeated
+evaluation is future work.
 
 **Prompt caching** is on. The tools and the instructions are identical for
 every request, so providers cache them, along with the growing conversation.
 In the real-model runs 85 to 92% of input tokens were read from cache on the
 Anthropic and OpenAI models.
 
-## Logging in v1
+## Logging
 
 Every process writes JSON lines to its console and to `logs/`. A line written
 for a conversation carries the conversation ID and turn ID; inside a workflow
@@ -420,7 +421,7 @@ Logs are not stored in Postgres. Postgres holds the record of what happened
 (turns, the history of each payment request, saved workflow steps); logs and
 traces are for diagnosis and would be shipped to a log service in production.
 
-## Tests and demos in v1
+## Tests and demos
 
 The automated tests run on the scripted model and check the code. They start
 the provider, the worker and the API as real processes, so a test can kill
@@ -444,17 +445,18 @@ recipes for breaking the system on purpose.
 Two bugs were found only by running real models. They are written up in
 [bugfixes.md](bugfixes.md).
 
-## Not in v1
+## Not built
 
 Scored, repeated evals of retrieval and of the agent; a comparison of models
-by task success and cost per successful task; and a comparison of the small
-and base embedding models (v2). The four policy actions not offered, and a
-cap and summarising of long conversation history (v3). A frontend (v4). In v1
-a request outside what the agent can do is transferred to a human.
+by task success and cost per successful task; a comparison of the small and
+base embedding models; the four policy actions not offered; a cap and
+summarising of long conversation history; and a frontend. A request outside
+what the agent can do is transferred to a human. The list, with a line on
+each, is in [future-work.md](future-work.md).
 
 ## Known shortcuts
 
-To revisit in later versions.
+Each of these was taken knowingly.
 
 - The API has no authentication; anyone with a conversation ID can read it,
   and anyone with a payment request ID can answer it.
@@ -462,7 +464,7 @@ To revisit in later versions.
   They stay on this machine unless a Logfire token is set. A production
   version would redact them.
 - The scripted model plays the journeys by keyword. It checks the code around
-  the model, not a model's judgement; that is what the v2 evals are for.
+  the model, not a model's judgement; that needs scored evals on real models.
 - An interrupt is noticed within about a quarter of a second while a reply
   streams, but a single tool that is already running finishes first. The tools
   here take milliseconds.
