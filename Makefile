@@ -1,7 +1,9 @@
 .PHONY: up down test reset ingest search chat demo show fault psql logs kill-worker start-worker
 
 up:        ## build the image and start everything: Postgres, Redis, the mock payment provider, the worker, the API
-	docker compose up -d --build --wait postgres redis provider worker api
+	@docker compose up -d --build --wait postgres redis provider worker api || { \
+	  echo; echo "make up failed. The end of the worker's log:"; \
+	  docker compose logs --no-log-prefix --tail 3 worker; exit 1; }
 
 down:      ## stop everything (add -v by hand to also delete the data)
 	docker compose down

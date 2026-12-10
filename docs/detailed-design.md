@@ -442,8 +442,9 @@ Twelve demo conversations (`make demo j=...`) play the same journeys and
 refusals by hand, on the scripted model or a real one. The README has
 recipes for breaking the system on purpose.
 
-Two bugs were found only by running real models. They are written up in
-[bugfixes.md](bugfixes.md).
+Three bugs were found outside the automated tests: two by running real
+models, one by setting the project up on a clean machine. They are written up
+in [bugfixes.md](bugfixes.md).
 
 ## Not built
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+from pathlib import Path
 
 from dbos import DBOS
 
@@ -21,8 +22,13 @@ from .runtime import PAYMENTS_QUEUE, TURNS_QUEUE, dbos_config
 
 log = logging.getLogger("telco.worker")
 
+# Written once the worker can take work. Docker Compose's health check looks for it, so `make up` fails
+# if the worker dies while starting (a real model with no key, for example) instead of reporting success.
+READY_FILE = Path("/tmp/worker-ready")
+
 
 async def main() -> None:
+    READY_FILE.unlink(missing_ok=True)  # a restarted container must not look ready before it is
     logs.configure("worker")
     traces = tracing.configure("worker", models=True)
     db.apply_schema()
@@ -42,6 +48,7 @@ async def main() -> None:
         [{"schedule_name": "sweep-payment-requests", "workflow_fn": workflows.sweep_payment_requests, "schedule": settings.sweep_schedule}]
     )
     log.info("worker ready", extra={"executor_id": settings.executor_id, "queues": [PAYMENTS_QUEUE, TURNS_QUEUE], "model": settings.model_agent, "traces": str(traces)})
+    READY_FILE.touch()
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

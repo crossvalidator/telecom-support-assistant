@@ -298,6 +298,8 @@ class Session:
             elif data["status"] != "completed":
                 self.start("result")
                 console.print(f"[red]The assistant could not finish ({data['status']}: {data['reason']}). Please try again.[/red]")
+                if data["status"] == "failed":
+                    console.print("[dim]If this happens on every message, check the model and API key in .env. The cause is in the worker's log: make logs[/dim]")
             for reference in data.get("references", []):
                 self.start("source")
                 dim(f"  source: {' > '.join(reference['heading_path'])}, lines {reference['lines'][0]}-{reference['lines'][1]}\n          {reference['url']}")
@@ -549,6 +551,9 @@ async def main() -> None:
 if __name__ == "__main__":
     try:
         asyncio.run(main())
+    except httpx.TransportError:
+        # The API went away, or failed, in the middle of a request.
+        sys.exit("The assistant stopped responding. Check that it is running: make up")
     except KeyboardInterrupt:
         # Ctrl+C at the prompt. A thread is still waiting on the keyboard, so leave without waiting for it.
         sys.stdout.flush()

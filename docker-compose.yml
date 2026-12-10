@@ -86,6 +86,12 @@ services:
       ingest: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
       provider: {condition: service_healthy}
+    # The worker writes this file when it is ready for work. Two minutes of checks; it is normally ready in seconds.
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/worker-ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
 
   # Accepts requests and writes rows. Never runs a workflow, never calls a model.
   api:
