@@ -108,6 +108,7 @@ services:
     environment:
       API_URL: http://api:8020
       PROVIDER_BASE_URL: http://provider:8021
+      TERM: xterm-256color  # so the client can use soft greys, not only the terminal's sixteen colours
     stdin_open: true
     tty: true
     depends_on:

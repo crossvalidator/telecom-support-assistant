@@ -23,14 +23,15 @@ import argparse
 import asyncio
 import json
 import os
-import re
 import signal
 import sys
 import uuid
 from typing import Any, AsyncIterator, Callable
 
 import httpx
-from rich.console import Console
+from rich.console import Console, ConsoleOptions, RenderResult
+from rich.live import Live
+from rich.markdown import Heading, Markdown
 from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
@@ -38,7 +39,22 @@ from rich.table import Table
 from .config import settings
 
 console = Console(highlight=False)
-LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+RULE = "grey27"  # the line between turns: faint, so it separates without drawing the eye
+
+
+class _Heading(Heading):
+    """A heading in a reply: bold, at the left. The library's own are centred, which suits a page, not a chat."""
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        self.text.justify = "left"
+        self.text.stylize("bold")
+        yield self.text
+
+
+class Reply(Markdown):
+    """The assistant's words, with their markdown drawn: bold, lists, tables, links."""
+
+    elements = {**Markdown.elements, "heading_open": _Heading}
 
 PAY = "I'm C1002 and I want to pay my overdue bill"
 
@@ -88,17 +104,19 @@ def dim(text: str) -> None:
     console.print(f"[dim]{escape(text)}[/dim]")
 
 
-def with_links(text: str) -> str:
-    """Markdown links as terminal links: the heading, underlined and clickable where the terminal allows."""
-    return LINK.sub(lambda m: f"[link={m.group(2)}][underline]{escape(m.group(1))}[/underline][/link]", escape(text))
-
-
 class Session:
     def __init__(self, api: httpx.AsyncClient, conversation_id: str) -> None:
         self.api, self.conversation_id = api, conversation_id
         self.cursor = "0"  # the last event shown; a reconnect continues after it
         self.streamed = False  # has any reply text been printed in this turn
-        self.midline = False  # is the cursor part-way along a line
+        self.labelled = False  # has "Assistant:" been printed for the reply being shown
+        self.midline = False  # plain output only: is the cursor part-way along a line
+        self.pending = ""  # reply text that has arrived but is not yet printed for good
+        self.live: Live | None = None  # draws the pending text in place while more arrives
+        self.calls: list[str] = []  # tool calls waiting for their result
+        self.held: Panel | None = None  # a payment request to draw once the tool call that made it is shown
+        self.last = ""  # the kind of thing printed last: you, assistant, tool, note
+        self.turns = 0  # customer messages shown so far
 
     # ------------------------------------------------------------ events
 
@@ -136,67 +154,152 @@ class Session:
             dim("(stopped waiting; `show conversation` will tell what happened)")
         return requests
 
+    # ------------------------------------------------------------ printing
+
+    def start(self, kind: str) -> None:
+        """Finish whatever was being printed, and leave a blank line when the kind of thing changes."""
+        self.line()
+        if kind != "tool":
+            self.flush_calls()
+        if self.last and (kind != self.last or kind in ("you", "assistant")):
+            console.print()
+        self.last = kind
+
+    def note(self, text: str) -> None:
+        self.start("note")
+        dim(text)
+
+    def you(self, text: str | None = None) -> None:
+        """A customer message, after a faint rule that separates it from the turn before.
+
+        With no text, the customer is about to type the message at the prompt.
+        """
+        if self.turns:
+            self.start("rule")
+            console.rule(style=RULE)
+        self.turns += 1
+        self.start("you")
+        if text is not None:
+            console.print(f"[bold green]You:[/bold green] {escape(text)}", soft_wrap=True)
+
+    def breathing_room(self, rows: int = 4) -> None:
+        """Keep a few empty rows under the prompt, so the customer is not typing on the last row of the window."""
+        if console.is_terminal:
+            console.file.write("\n" * rows + f"\x1b[{rows}A")  # scroll up if at the bottom, then come back
+            console.file.flush()
+
+    def flush_calls(self) -> None:
+        """Tool calls whose result never came, for example because the turn was interrupted."""
+        for call in self.calls:
+            dim(f"  tool: {call}")
+        self.calls = []
+        self.draw_held()
+
+    def draw_held(self) -> None:
+        if self.held is not None:
+            held, self.held = self.held, None
+            self.start("panel")
+            console.print(held)
+
     def line(self) -> None:
-        """Move to the start of a fresh line, if not already on one."""
+        """Finish the reply being shown, so that something else can be printed after it."""
+        if self.live:
+            self.live.stop()  # erases the part drawn in place; it is printed for good just below
+            self.live = None
+        if self.pending.strip():
+            console.print(Reply(self.pending.strip()))
+        self.pending = ""
         if self.midline:
             console.print()
             self.midline = False
 
     def speak(self, text: str) -> None:
-        if not self.midline:
-            console.print("[bold cyan]assistant[/bold cyan] ", end="")
-        console.print(with_links(text), end="", soft_wrap=True)  # the terminal wraps; pieces arrive mid-line
-        self.midline = self.streamed = True
+        """Show more of the assistant's reply as it arrives.
+
+        In a terminal the markdown is drawn: everything up to the last blank line is printed for good, and
+        the unfinished part after it is redrawn in place. Where the output is not a terminal (a pipe, a
+        test) the text is passed through as it comes.
+        """
+        if not self.labelled:
+            self.start("assistant")
+            console.print("[bold magenta]Assistant:[/bold magenta]")
+            self.labelled = True
+        self.streamed = True
+        if not console.is_terminal:
+            console.print(escape(text), end="", soft_wrap=True, markup=True)
+            self.midline = True
+            return
+        self.pending += text
+        cut = self.pending.rfind("\n\n")
+        if cut > 0 and self.pending[:cut].count("```") % 2 == 0:  # never cut inside a code block
+            done, self.pending = self.pending[:cut], self.pending[cut + 2 :]
+            if self.live:
+                self.live.stop()
+                self.live = None
+            console.print(Reply(done.strip()))
+            console.print()
+        if self.pending.strip():
+            if self.live is None:
+                self.live = Live(console=console, auto_refresh=False, transient=True)
+                self.live.start()
+            self.live.update(Reply(self.pending), refresh=True)
 
     def show(self, event: dict[str, Any]) -> None:
         kind, data = event["type"], event["data"]
         if kind == "turn_start":
-            self.streamed = False
+            self.streamed = self.labelled = False
             if data["origin"] == "system":
-                dim("(automated message to the assistant: the payment request has ended)")
+                self.note("(automated message to the assistant: the payment request has ended)")
         elif kind == "model_text":
             self.speak(data["text"])
         elif kind == "step_reset":
-            self.line()
-            self.streamed = False
-            dim(f"(reply discarded: {data['why'].replace('_', ' ')})")
+            self.streamed = self.labelled = False
+            self.note(f"(reply discarded: {data['why'].replace('_', ' ')})")
         elif kind == "tool_call":
-            self.line()
-            dim(f"  -> {data['tool']}({', '.join(f'{k}={v!r}' for k, v in data['args'].items() if v is not None)})")
+            self.start("tool")
+            self.labelled = False  # words after a tool call are a new piece of the reply
+            self.calls.append(f"{data['tool']}({', '.join(f'{k}={v!r}' for k, v in data['args'].items() if v is not None)})")
         elif kind == "tool_result":
             result = data["result"] if isinstance(data["result"], dict) else {}
-            dim(f"  <- {result.get('outcome', 'done')}" + (f" ({result['reason']})" if result.get("reason") else ""))
+            outcome = result.get("outcome", "done") + (f" ({result['reason']})" if result.get("reason") else "")
+            self.start("tool")
+            dim(f"  tool: {self.calls.pop(0) if self.calls else '(result)'} \u2192 {outcome}")
+            self.draw_held()
         elif kind == "assistant_message":  # written by code, not by the model
-            self.line()
+            self.labelled = False
             self.speak(data["text"])
             self.line()
+            self.labelled = False
         elif kind == "handoff":
-            self.line()
-            dim(f"(handoff recorded: {data['reason']})")
+            self.note(f"(handoff recorded: {data['reason']})")
         elif kind == "payment_request":
             request = data["request"]
-            self.line()
-            console.print(
-                Panel(
-                    f"Bill [bold]{request['bill_id']}[/bold]   amount [bold]${request['amount_cents'] / 100:,.2f}[/bold]\n"
-                    f"Answer by {request['expires_at'][:16].replace('T', ' ')} UTC",
-                    title="Payment request", border_style="yellow", expand=False,
-                )  # fmt: skip
-            )
+            self.held = Panel(
+                f"Bill [bold]{request['bill_id']}[/bold]   amount [bold]${request['amount_cents'] / 100:,.2f}[/bold]\n"
+                f"Answer by {request['expires_at'][:16].replace('T', ' ')} UTC",
+                title="Payment request", border_style="yellow", expand=False,
+            )  # fmt: skip
+            if not self.calls:  # normally the tool call that made it is still waiting for its result
+                self.draw_held()
         elif kind == "payment_progress":
-            dim(f"(payment: {data['status'].replace('_', ' ')})")
+            self.note(f"(payment: {data['status'].replace('_', ' ')})")
         elif kind == "payment_result":
             colour = "green" if data["status"] == "paid" else "yellow"
+            self.start("result")
             console.print(f"[{colour}]Payment request {data['status'].replace('_', ' ')}; bill {data['bill_id']} is {data['bill_status']}.[/{colour}]")
         elif kind == "turn_end":
             if data["status"] == "completed" and not self.streamed and data.get("reply"):
                 self.speak(data["reply"])
             self.line()
+            self.flush_calls()
+            self.labelled = False
             if data["status"] == "cancelled":
-                dim("(interrupted; what was written so far is kept)")
+                self.note("(interrupted; what was written so far is kept)")
             elif data["status"] != "completed":
+                self.start("result")
                 console.print(f"[red]The assistant could not finish ({data['status']}: {data['reason']}). Please try again.[/red]")
             for reference in data.get("references", []):
+                self.start("source")
                 dim(f"  source: {' > '.join(reference['heading_path'])}, lines {reference['lines'][0]}-{reference['lines'][1]}\n          {reference['url']}")
 
     # ------------------------------------------------------------ actions
@@ -231,8 +334,7 @@ class Session:
 
     async def cancel(self, turn_id: str) -> None:
         reply = await self.api.post(f"/turns/{turn_id}/cancel")
-        self.line()
-        dim("(you interrupt)" if reply.status_code == 202 else "(you interrupt, but the reply had already finished)")
+        self.note("(you interrupt)" if reply.status_code == 202 else "(you interrupt, but the reply had already finished)")
 
     async def interruptible(self, turn_id: str, showing: Any) -> list[dict[str, Any]]:
         """Show a turn, and on Ctrl+C ask the API to stop it. The turn's own ``turn_end`` then ends the showing."""
@@ -243,8 +345,7 @@ class Session:
         try:
             await asyncio.wait({shown, waiting}, return_when=asyncio.FIRST_COMPLETED)
             if not shown.done():
-                self.line()
-                dim("(interrupting)")
+                self.note("(interrupting)")
                 loop.remove_signal_handler(signal.SIGINT)  # a second Ctrl+C leaves
                 await self.api.post(f"/turns/{turn_id}/cancel")
             return await shown
@@ -266,7 +367,7 @@ class Session:
         if reply.status_code != 200:
             console.print(f"[red]Not accepted: {reply.text}[/red]")
             return
-        dim(f"(you chose to {decision})")
+        self.note(f"(you chose to {decision})")
         if decision == "decline":
             await self.follow(lambda e: e["type"] == "assistant_message")
         else:
@@ -275,10 +376,11 @@ class Session:
 
     async def ask_decision(self, request: dict[str, Any], scripted: str | None = None) -> None:
         usable = [m for m in request["payment_methods"] if m["usable"]]
+        self.start("methods")
         for number, method in enumerate(usable, start=1):
             console.print(f"  {number}. {method['method_type']} ending {method['account_number_last_4']} (expires {method['expiration_date']})")
         if scripted:
-            console.print(f"[bold]you[/bold] {scripted}" + (" with method 1" if scripted == "approve" else ""))
+            self.you(scripted + (" with method 1" if scripted == "approve" else ""))
             return await self.decide(request, scripted, usable[0]["payment_method_id"] if scripted == "approve" else None)
         answer = (await prompt(f"Approve with which method (1-{len(usable)}), [d]ecline, or [l]ater? ")).strip().lower()
         if answer in ("d", "decline"):
@@ -286,7 +388,7 @@ class Session:
         elif answer.isdigit() and 1 <= int(answer) <= len(usable):
             await self.decide(request, "approve", usable[int(answer) - 1]["payment_method_id"])
         else:
-            dim("(left for later; type /pay to answer it)")
+            self.note("(left for later; type /pay to answer it)")
 
 
 async def prompt(text: str) -> str:
@@ -297,32 +399,39 @@ async def new_session(api: httpx.AsyncClient, conversation_id: str | None = None
     """A new conversation, or an earlier one picked up where it was left."""
     if conversation_id is None:
         conversation_id = (await api.post("/conversations")).json()["conversation_id"]
-        dim(f"conversation {conversation_id}")
+        dim(f"Conversation {conversation_id}")
+        console.print()
         return Session(api, conversation_id)
     found = await api.get(f"/conversations/{conversation_id}")
     if found.status_code != 200:
         sys.exit(f"no such conversation: {conversation_id}")
     view = found.json()
+    dim(f"Conversation {conversation_id}")
+    console.print()
+    session = Session(api, conversation_id)
     for turn in view["turns"]:  # what was said before, from the saved turns
         if turn["origin"] == "customer":
-            console.print(f"[bold]you[/bold] {escape(turn['text'])}")
+            session.you(turn["text"])
         if turn["reply"]:
-            console.print(f"[bold cyan]assistant[/bold cyan] {with_links(turn['reply'])}")
-    session = Session(api, conversation_id)
+            session.start("assistant")
+            console.print("[bold magenta]Assistant:[/bold magenta]")
+            console.print(Reply(turn["reply"]) if console.is_terminal else escape(turn["reply"]))
     session.cursor = view["last_event_id"]  # only events from now on
     return session
 
 
 async def chat(api: httpx.AsyncClient, conversation_id: str | None) -> None:
     session = await new_session(api, conversation_id)
-    dim("Type a message. Ctrl+C interrupts the assistant. /pay answers a waiting payment request, /quit leaves (the conversation is kept).")
+    session.note("Type a message. Ctrl+C interrupts the assistant. /pay answers a waiting payment request, /quit leaves (the conversation is kept).")
     request = await session.open_request()
     if request:
-        dim("A payment request is waiting for your answer.")
+        session.note("A payment request is waiting for your answer.")
         await session.ask_decision(request)
     while True:
         try:
-            text = (await prompt("[bold]you[/bold] ")).strip()
+            session.you()
+            session.breathing_room()
+            text = (await prompt("[bold green]You:[/bold green] ")).strip()
         except (EOFError, KeyboardInterrupt):
             break
         if text in ("/quit", "/exit"):
@@ -335,33 +444,35 @@ async def chat(api: httpx.AsyncClient, conversation_id: str | None) -> None:
         if request:
             await session.ask_decision(request)
         elif text == "/pay":
-            dim("(no payment request is waiting)")
-    dim(f"\nTo come back: chat --conversation {session.conversation_id}")
+            session.note("(no payment request is waiting)")
+    console.print(f"\n[dim]To come back: make chat c={session.conversation_id}[/dim]", soft_wrap=True)
 
 
 async def demo(api: httpx.AsyncClient, name: str) -> None:
     session = await new_session(api)
     for action, value in DEMOS[name]:
         if action in ("say", "interrupt"):
-            console.print(f"[bold]you[/bold] {value}")
+            session.you(value)
             await session.say(value, interrupt=action == "interrupt")
         elif action == "fault":
-            dim(f"(the mock payment provider is set: {value})")
+            session.note(f"(the mock payment provider is set: {value})")
             await fault(value.split(), quiet=True)
         elif action == "leave":
+            session.start("rule")
+            console.rule(style=RULE)
             dim(f"\n{value}")
             session = await new_session(api)
         elif action == "decide":
             request = await session.open_request()
             if request is None:  # a real model may ask before sending the request; the scripted one does not
-                console.print("[bold]you[/bold] Yes, please send the payment request.")
+                session.you("Yes, please send the payment request.")
                 await session.say("Yes, please send the payment request.")
                 request = await session.open_request()
             if request is None:
                 console.print("[red]No payment request is waiting. Run `make reset` to put the bill back to Overdue.[/red]")
                 return
             await session.ask_decision(request, scripted=value)
-    dim(f"\nSee the rows behind this: show conversation {session.conversation_id}")
+    console.print(f"\n[dim]To see what was recorded: make show what=conversation id={session.conversation_id}[/dim]", soft_wrap=True)
 
 
 async def show(api: httpx.AsyncClient, what: str, id: str) -> None:
@@ -423,6 +534,10 @@ async def main() -> None:
     if args.command == "fault":
         return await fault(args.arguments)
     async with httpx.AsyncClient(base_url=settings.api_url, timeout=30) as api:
+        try:
+            await api.get("/health")
+        except httpx.TransportError:
+            sys.exit("The assistant is not running. Start it with: make up")
         if args.command == "chat":
             await chat(api, args.conversation)
         elif args.command == "demo":

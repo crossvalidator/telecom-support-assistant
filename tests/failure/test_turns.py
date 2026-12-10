@@ -102,6 +102,7 @@ async def test_interrupt_of_a_turn_still_waiting_in_the_queue(api):
 
 async def test_ctrl_c_in_the_terminal_client_interrupts_the_turn(api, stack):
     """The real client, as a process: type a message, press Ctrl+C while the reply streams, type again."""
+    import codecs
     import os
     import signal
     import sys
@@ -112,15 +113,16 @@ async def test_ctrl_c_in_the_terminal_client_interrupts_the_turn(api, stack):
         env={**os.environ, "API_URL": stack["api_url"], "COLUMNS": "200"},
     )  # fmt: skip
     seen = ""
+    decode = codecs.getincrementaldecoder("utf-8")().decode  # a read may end part-way through a character
 
     async def until(text: str, timeout: float = 20) -> None:
         nonlocal seen
         async with asyncio.timeout(timeout):
             while text not in seen:
-                seen += (await client.stdout.read(200)).decode()
+                seen += decode(await client.stdout.read(200))
 
     try:
-        await until("conversation ")
+        await until("Conversation ")
         client.stdin.write(b"drip hello\n")
         await client.stdin.drain()
         await until("two ")
@@ -129,13 +131,13 @@ async def test_ctrl_c_in_the_terminal_client_interrupts_the_turn(api, stack):
         assert "sixteen" not in seen
         client.stdin.write(b"hello\n/quit\n")
         await client.stdin.drain()
-        await until("To come back: chat --conversation")
+        await until("To come back: make chat c=")
         assert "What would you like to do?" in seen
     finally:
         if client.returncode is None:
             client.kill()
         await client.wait()
-    conversation_id = seen.split("conversation ")[1].split()[0]
+    conversation_id = seen.split("Conversation ")[1].split()[0]
     view = (await api.get(f"/conversations/{conversation_id}")).json()
     assert [t["status"] for t in view["turns"]] == ["cancelled", "completed"]
 

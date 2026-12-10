@@ -20,16 +20,16 @@ search:    ## search the manual, e.g. make search q="my internet is slow abroad"
 	docker compose run --rm ingest python -m telco.knowledge.retrieval "$(q)"
 
 chat:      ## talk to the assistant; make chat c=<conversation id> returns to an earlier conversation
-	docker compose --profile cli run --rm cli chat $(if $(c),--conversation $(c))
+	@docker compose --profile cli run --rm --no-deps cli chat $(if $(c),--conversation $(c))
 
 demo:      ## play a journey without typing: make demo j=account | troubleshoot | payment | decline | payment-return | card-declined | wrong-identity | not-overdue | other-customer | transfer | troubleshoot-long | interrupt
-	docker compose --profile cli run --rm cli demo $(j)
+	@docker compose --profile cli run --rm --no-deps cli demo $(j)
 
 show:      ## the rows behind a conversation or a payment: make show what=conversation id=<id>
-	docker compose --profile cli run --rm cli show $(what) $(id)
+	@docker compose --profile cli run --rm --no-deps cli show $(what) $(id)
 
 fault:     ## make the mock payment provider misbehave: make fault f="charges.create fail_next=2" ; make fault f=clear
-	docker compose --profile cli run --rm cli fault $(f)
+	@docker compose --profile cli run --rm --no-deps cli fault $(f)
 
 psql:      ## a SQL prompt on the platform database
 	docker compose exec postgres psql -U postgres -d platform
