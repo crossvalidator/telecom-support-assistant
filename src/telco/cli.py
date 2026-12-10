@@ -445,13 +445,17 @@ async def chat(api: httpx.AsyncClient, conversation_id: str | None) -> None:
         try:
             session.you()
             session.breathing_room()
-            text = (await prompt("[bold green]You:[/bold green] ")).strip()
+            text = ""
+            while not text:
+                text = (await prompt("[bold green]You:[/bold green] ")).strip()
+                if not text and console.is_terminal:
+                    # Enter on an empty line is not a message: go back up and wipe the prompt, as if it was not pressed.
+                    console.file.write("\x1b[1A\x1b[2K")
+                    console.file.flush()
         except (EOFError, KeyboardInterrupt):
             break
         if text in ("/quit", "/exit"):
             break
-        if not text:
-            continue
         if text != "/pay":
             await session.say(text)
         request = await session.open_request()
