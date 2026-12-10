@@ -8,7 +8,7 @@ through a simulated payment.
 | Read | For |
 |---|---|
 | This file | Setup and how to run it |
-| [DESIGN.md](DESIGN.md) | The design note: architecture, single-agent choice, tradeoffs, limitations |
+| [DESIGN.md](DESIGN.md) | The design note: architecture, single-agent choice, assumptions, tradeoffs, limitations |
 | [EXAMPLES.md](EXAMPLES.md) | Repeatable examples of the main journeys and failure cases, and the tests |
 
 ## Built with

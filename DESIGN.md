@@ -41,6 +41,24 @@ One agent (Pydantic AI) with eight tools, and code workflows beneath it.
   there: each journey's tools and workflow are separate modules, so an area
   could move behind its own agent without changing the others.
 
+## Assumptions
+
+The supplied policy and data leave some things open. This is how each was
+settled. "Departure" means we do something the policy says differently, "our
+reading" means the policy can be read more than one way, and "silent" means
+the policy does not cover it.
+
+| # | What we assumed | Why | Policy |
+|---|---|---|---|
+| 1 | **The customer's approval starts the payment.** A workflow charges the card and confirms the result. The agent is told only when the payment has ended. | If the agent made the payment, an approved payment could be lost when a model forgets a step or a turn dies. | **Departure.** It tells the agent to call `make_payment`. See [policy-edits.md](docs/policy-edits.md). |
+| 2 | **A bill is overdue when its status says "Overdue".** We never work it out from dates. A bill with a payment request waiting shows as "Awaiting Payment", not overdue. | By the dates alone, the assignment's own example bill would not be overdue. | **Our reading.** It says "check the bill status". Checking a status is not the same as calculating one, so we only read what is in the database. |
+| 3 | **Business rules use the policy's fixed time, 25 February 2025.** Changing `SCENARIO_NOW` in `.env` and running `make up` changes it. | The data was written for that moment. With today's date, cards and contracts in the data would count as expired. | **Our reading.** It says "The current time is 2025-02-25". We use that time to decide whether a card or a contract has expired. Everything else uses the real clock. |
+| 4 | **If we cannot find out whether a charge went through, a person decides.** We do not retry for ever or refund automatically. The customer is told not to pay again. | A guess in either direction risks a double charge or a false "paid". | **Silent.** |
+| 5 | **If a request is declined, expires or fails, the bill goes back to "Overdue".** | The bill must be payable again. | **Silent.** |
+| 6 | **A payment request waits 24 hours and then expires.** | A request cannot stay open for ever and block the customer's other bills. | **Silent.** |
+| 7 | **A request is for the bill's full amount, paid with a card that has not expired.** If the bill changes before the charge, nothing is charged. | The customer approves an exact amount. | **Silent.** |
+| 8 | **After three failed attempts to identify a customer, the conversation is transferred to a person.** | This limits guessing at other customers' details. | **Silent.** |
+
 ## Tradeoffs
 
 | Decision | Gained | Given up |
@@ -83,6 +101,10 @@ One agent (Pydantic AI) with eight tools, and code workflows beneath it.
 - **Four actions in the policy are not offered:** lifting a suspension,
   refuelling data, changing a plan and enabling roaming. The assistant
   explains what the account shows and transfers the customer.
+- **A returning customer may be told their bill is "not overdue yet".** A
+  bill with a payment request waiting has the status Awaiting Payment, and
+  some models then judge it by its due date. The request itself is handled
+  correctly.
 - **Long conversations are not capped or summarised.**
 - **Not load tested.**
 - **Traces and events hold what the customer said.** A production version
