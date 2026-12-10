@@ -117,6 +117,7 @@ class Session:
         self.held: Panel | None = None  # a payment request to draw once the tool call that made it is shown
         self.last = ""  # the kind of thing printed last: you, assistant, tool, note
         self.turns = 0  # customer messages shown so far
+        self.deferred: str | None = None  # a payment request the customer left for later; not asked about again unless they type /pay
 
     # ------------------------------------------------------------ events
 
@@ -390,6 +391,7 @@ class Session:
         elif answer.isdigit() and 1 <= int(answer) <= len(usable):
             await self.decide(request, "approve", usable[int(answer) - 1]["payment_method_id"])
         else:
+            self.deferred = request["request_id"]
             self.note("(left for later; type /pay to answer it)")
 
 
@@ -443,7 +445,7 @@ async def chat(api: httpx.AsyncClient, conversation_id: str | None) -> None:
         if text != "/pay":
             await session.say(text)
         request = await session.open_request()
-        if request:
+        if request and (text == "/pay" or request["request_id"] != session.deferred):
             await session.ask_decision(request)
         elif text == "/pay":
             session.note("(no payment request is waiting)")
