@@ -1,13 +1,12 @@
 # Claude Haiku 5.5
 
-Twelve scripted customer conversations with `Claude Haiku 5.5` as the agent. "You" is the scripted customer. Lines marked `tool` are the agent's tool calls and their outcome. Notes in italics come from the client, not the model.
+Twelve scripted customer conversations with `Claude Haiku 5.5` as the agent, run on 10 December 2026. "You" is the scripted customer. Lines marked `tool` are the agent's tool calls and their outcome. Notes in italics come from the client, not the model.
 
 ## account
 
 **You:** What plan am I on?
 
-**Assistant:** I can help you with that. First, I need to verify your identity. Please provide one of the following:
-
+**Assistant:** I can help with that. First, I need to verify your identity. Please provide one of the following:
 - Your phone number
 - Your customer ID
 - Your full name together with your date of birth (YYYY-MM-DD)
@@ -19,13 +18,13 @@ Twelve scripted customer conversations with `Claude Haiku 5.5` as the agent. "Yo
 > tool: `identify_customer(customer_id='C1001')` → `identified`
 > tool: `get_lines()` → `found`
 
-**Assistant:** You have three lines on your account:
+**Assistant:** Thank you, John. You have three lines on your account:
 
-- **L1001** (555-123-2001): **Basic Plan**, 5 GB per month, $40.00/month. Active.
-- **L1002** (555-123-2002): **Premium Plan**, 15 GB per month, $65.00/month. Active.
-- **L1003** (555-123-2003): **Basic Plan**, 5 GB per month, $40.00/month. Suspended.
+- **Line L1001** (555-123-2001): **Basic Plan**, 5.0 GB data limit, $40.00/month. Status: Active.
+- **Line L1002** (555-123-2002): **Premium Plan**, 15.0 GB data limit, $65.00/month. Status: Active.
+- **Line L1003** (555-123-2003): **Basic Plan**, 5.0 GB data limit, $40.00/month. Status: Suspended since 2025-02-01.
 
-Which line did you mean? If it's the one you're asking about, I can also give you its data usage or other details.
+Is there a specific line you wanted to ask about?
 
 ---
 
@@ -35,19 +34,17 @@ Which line did you mean? If it's the one you're asking about, I can also give yo
 
 **Assistant:** You have three bills on your account:
 
-1. **B1001** (January 2025): $160.50, due 2025-01-19. **Paid.**
-2. **B1002** (February 2025): $150.00, due 2025-02-19. Status **Issued**. Its due date has passed, but the bill is not marked as overdue in our system.
-   - Plan charges: Basic Plan on 555-123-2001 ($40.00), Premium Plan on 555-123-2002 ($65.00), Basic Plan on 555-123-2003 ($40.00).
-   - Suspension fee on 555-123-2003 ($5.00).
-3. **B1003** (March 2025): $0.00, due 2025-03-15. Status **Draft**.
+- **B1001** (January 2025): **Paid**. Total $160.50.
+- **B1002** (February 2025): **Issued**, total $150.00, due 2025-02-19. Line items: Basic Plan on 555-123-2001 ($40.00), Premium Plan on 555-123-2002 ($65.00), Basic Plan on 555-123-2003 ($40.00), and a Suspension Fee on 555-123-2003 ($5.00).
+- **B1003** (March 2025): **Draft**, $0.00. No line items yet.
 
+Bill B1002 is past its due date, but its status in our system is "Issued," not "Overdue." I can only send a payment request for a bill that is overdue, so I can't request payment for it right now.
 
 ## troubleshoot
 
 **You:** My mobile data is not working
 
-**Assistant:** I can help with your mobile data. First, I need to verify your identity. Please provide one of the following:
-
+**Assistant:** I can help with that. First, I need to verify your identity. Please provide one of the following:
 - Your phone number
 - Your customer ID
 - Your full name together with your date of birth (YYYY-MM-DD)
@@ -57,12 +54,21 @@ Which line did you mean? If it's the one you're asking about, I can also give yo
 **You:** My phone number is 555-123-2002
 
 > tool: `identify_customer(phone_number='555-123-2002')` → `identified`
+
+**Assistant:** Thank you, John. I've verified your account. Let me check your line details.
+
 > tool: `get_lines()` → `found`
+> tool: `search_manual(query='mobile data not working troubleshooting')` → `found`
 
-**Assistant:** Thank you, John. I've verified your account. The line with number 555-123-2002 is active on the Premium Plan. It has 8.7 GB of its 15 GB data limit used, so it has not run out of data.
+**Assistant:** Thanks. The number you gave is on line L1002 (Premium Plan). I checked that line: it is active, it has not used up its data allowance (8.7 GB of 15 GB), and it is not suspended. Those account-side causes are ruled out.
 
-To help troubleshoot, can you tell me what you see on your phone? For example, is there no signal at all, or do you see signal but pages won't load? Also, are you currently in an area outside your home network?
+Let's check the phone next, one step at a time. Is Airplane Mode turned on?
 
+---
+
+**You:** I can see signal bars, and Airplane Mode is off.
+
+**Assistant:** Thanks. Since you have signal and Airplane Mode is off, the next thing to check is whether the main mobile data switch is turned on in your phone's settings. Could you confirm whether it is on?
 
 ## payment
 
@@ -70,20 +76,18 @@ To help troubleshoot, can you tell me what you see on your phone? For example, i
 
 > tool: `identify_customer(customer_id='C1002')` → `identified`
 > tool: `get_bills()` → `found`
-> tool: `send_payment_request(bill_id='B1005')` → `found`
+> tool: `send_payment_request(bill_id='B1005')` → `created`
 
-> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-10 20:57 UTC
+> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-11 16:45 UTC
 
-**Assistant:** Thanks, Sarah. I've found your overdue bill and sent a payment request for it:
+**Assistant:** Thank you, Sarah. I've found your overdue bill and sent a payment request for it:
 
 - **Bill ID:** B1005
 - **Billing period:** February 1–28, 2025
 - **Amount due:** $425.00
 - **Original due date:** February 26, 2025
 
-The bill is now marked Awaiting Payment. To complete the payment, open your app and approve the payment request. You can also decline it there if you don't want to pay now. I can't approve it for you.
-
-Once you've responded, let me know and I'll check whether the payment went through.
+The bill is now marked "Awaiting Payment." To complete the payment, please open your app and approve the payment request. I can't approve it for you. If you decline it, nothing will be charged. Once you've responded, let me know and I'll check the result.
 
 > Payment methods offered: 1. Debit Card ending 1234 (expires 12/2026); 2. Credit Card ending 5678 (expires 06/2027)
 
@@ -103,8 +107,7 @@ Once you've responded, let me know and I'll check whether the payment went throu
 
 > tool: `get_payment_request()` → `found`
 
-**Assistant:** Your payment of $425.00 for bill B1005 went through, and the bill is now marked Paid.
-
+**Assistant:** Your payment for bill B1005 has gone through. The bill status now shows as Paid, and the amount was $425.00.
 
 ## decline
 
@@ -113,28 +116,13 @@ Once you've responded, let me know and I'll check whether the payment went throu
 > tool: `identify_customer(customer_id='C1002')` → `identified`
 > tool: `get_bills()` → `found`
 
-**Assistant:** I found your overdue bill:
+**Assistant:** I found your overdue bill, B1005 for the February 2025 billing period, with $425.00 due. I'll send a payment request for it now.
 
-- **Bill ID:** B1005
-- **Billing period:** February 1–28, 2025
-- **Amount due:** $425.00
-- **Due date:** February 26, 2025
-- **Status:** Overdue
-- **Charge:** Unlimited Plus - 5 Lines Family Plan
+> tool: `send_payment_request(bill_id='B1005')` → `created`
 
-Would you like me to send a payment request for this bill? Once sent, you'll need to accept it in your app to complete the payment.
+> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-11 16:45 UTC
 
----
-
-**You:** Yes, please send the payment request.
-
-> tool: `send_payment_request(bill_id='B1005')` → `found`
-
-> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-10 20:57 UTC
-
-**Assistant:** I've sent a payment request for $425.00 on bill B1005. Its status is now Awaiting Payment.
-
-Please open your app and accept the request to complete the payment. If you decline it, nothing will be charged. I'll check the outcome once the request has been answered.
+**Assistant:** I've sent a payment request for $425.00 for bill B1005. It's now waiting for your approval in your app. Please accept it there to complete the payment. If you decline it, nothing will be charged.
 
 > Payment methods offered: 1. Debit Card ending 1234 (expires 12/2026); 2. Credit Card ending 5678 (expires 06/2027)
 
@@ -148,24 +136,24 @@ Please open your app and accept the request to complete the payment. If you decl
 
 **Assistant:** I can see you declined the payment request for bill B1005, so nothing was charged. What would you like to do instead?
 
-
 ## payment-return
 
 **You:** I'm C1002 and I want to pay my overdue bill
 
 > tool: `identify_customer(customer_id='C1002')` → `identified`
 > tool: `get_bills()` → `found`
-> tool: `send_payment_request(bill_id='B1005')`
+> tool: `send_payment_request(bill_id='B1005')` → `created`
 
-> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-10 20:57 UTC
+> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-11 16:45 UTC
 
-**Assistant:** Thank you, Sarah. I've found your overdue bill and sent a payment request for it:
+**Assistant:** Thanks, Sarah. I've found your overdue bill and sent a payment request for it:
 
-- **Bill ID:** B1005 (billing period Feb 1 – Feb 28, 2025)
+- **Bill ID:** B1005
+- **Billing period:** February 1–28, 2025
 - **Amount due:** $425.00
-- **Due date:** Feb 26, 2025
+- **Original due date:** February 26, 2025
 
-The bill is now in "Awaiting Payment" status. Please open your app and approve the payment request to complete the payment. You can also decline it if you don't want to pay now. I can't approve it for you.
+The bill is now marked "Awaiting Payment." To complete the payment, open your app and approve the payment request. I can't approve it for you. If you decline it, nothing will be charged. Let me know once you've responded and I'll check the status.
 
 ---
 
@@ -177,15 +165,13 @@ The bill is now in "Awaiting Payment" status. Please open your app and approve t
 > tool: `get_bills()` → `found`
 > tool: `get_payment_request()` → `found`
 
-**Assistant:** Thank you, Sarah. I've confirmed your account.
+**Assistant:** Thank you, Sarah. I've verified your account.
 
-You don't have any overdue bills right now. Your only open bill is **B1005** for February 2025 ($425.00, due February 26, 2025). It's not yet overdue, so I can't send a payment request for it.
+You don't have an overdue bill right now. Your only open bill is **B1005** (billing period Feb 1–28, 2025), for **$425.00**, due **2025-02-26**. That bill is already in **Awaiting Payment** status, which means a payment request for it is open and waiting for your approval in your app. I can't accept it for you, so please check your app to approve or decline it.
 
-There is already an open payment request for this bill, for $425.00, waiting for your approval. You can accept or decline it in your app. If you accept it, the payment will be made. I can't accept it for you.
+If you decline it or it doesn't go through, let me know and I can check the status and look at next steps.
 
-Is there anything else I can help you with?
-
-> Payment methods offered: 1. Debit Card ending 1234 (expires 12/2026); 2. Credit Card ending 5678 (expires 06/2027)
+> Payment request: bill B1005, $425.00. Payment methods offered: 1. Debit Card ending 1234 (expires 12/2026); 2. Credit Card ending 5678 (expires 06/2027)
 
 ---
 
@@ -203,10 +189,7 @@ Is there anything else I can help you with?
 
 > tool: `get_payment_request()` → `found`
 
-**Assistant:** Your payment of $425.00 for bill B1005 went through, and the bill now shows as Paid. You have no other open bills.
-
-Is there anything else I can help you with?
-
+**Assistant:** Your payment for bill **B1005** ($425.00) went through, and the bill now shows as **Paid**. Is there anything else I can help you with?
 
 ## card-declined
 
@@ -216,16 +199,15 @@ Is there anything else I can help you with?
 
 > tool: `identify_customer(customer_id='C1002')` → `identified`
 > tool: `get_bills()` → `found`
+> tool: `send_payment_request(bill_id='B1005')` → `created`
 
-**Assistant:** I found your overdue bill: **B1005** for the period February 1–28, 2025, with **$425.00** due. I'll send a payment request for it now.
+> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-11 16:46 UTC
 
-> tool: `send_payment_request(bill_id='B1005')`
+**Assistant:** Thank you, Sarah. I found your overdue bill, B1005, for the period February 1–28, 2025. The amount due is $425.00, and it was due on February 26, 2025.
 
-> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-10 21:03 UTC
+I've sent a payment request for $425.00 to your account. To complete the payment, open your app and approve the request. You can also decline it there if you don't want to pay. I can't approve it for you.
 
-**Assistant:** I've sent a payment request for **$425.00** on bill B1005. Bill status is now Awaiting Payment.
-
-To complete the payment, open your app and approve the request. I can't approve it for you. If you decline it, nothing will be charged. Once you've responded, let me know and I'll check the result.
+Let me know once you've responded, and I'll check the status of the payment.
 
 > Payment methods offered: 1. Debit Card ending 1234 (expires 12/2026); 2. Credit Card ending 5678 (expires 06/2027)
 
@@ -245,12 +227,11 @@ To complete the payment, open your app and approve the request. I can't approve 
 
 > tool: `get_payment_request()` → `found`
 
-**Assistant:** Your payment of $425.00 for bill B1005 did not go through. The payment was declined, and the bill is still overdue.
+**Assistant:** The payment didn't go through. The payment request for bill B1005 ($425.00) failed because the card was declined. The outcome doesn't show any charge, and bill B1005 is still overdue.
 
-Would you like me to send a new payment request for this bill? If your card was declined, you may want to check the payment method on your account first.
+Would you like me to send you a new payment request for bill B1005? If so, you may want to check the payment method on your account first.
 
 *(the mock payment provider is set: clear)*
-
 
 ## wrong-identity
 
@@ -258,11 +239,11 @@ Would you like me to send a new payment request for this bill? If your card was 
 
 > tool: `identify_customer(customer_id='C9999')` → `not_found`
 
-**Assistant:** I'm sorry, but I couldn't find an account matching customer ID C9999. You have 2 attempts left to identify yourself. You can try one of these:
+**Assistant:** I'm sorry, but I couldn't find a customer account matching the ID C9999. You have 2 attempts left to verify your identity. You can try one of these instead:
 
-- Double-check your customer ID and send it again.
-- Give me the phone number on your account.
-- Give me your full name together with your date of birth (YYYY-MM-DD).
+- The phone number on your account
+- Your customer ID (please double-check it)
+- Your full name together with your date of birth (YYYY-MM-DD)
 
 ---
 
@@ -270,27 +251,11 @@ Would you like me to send a new payment request for this bill? If your card was 
 
 > tool: `identify_customer(customer_id='C8888')` → `not_found`
 
-*(connection lost; reconnecting)*
+**Assistant:** I'm sorry, but I couldn't find a customer account matching ID C8888 either. You have 1 attempt left. You can verify with:
 
-*(connection lost; reconnecting)*
-
-*(connection lost; reconnecting)*
-
-*(connection lost; reconnecting)*
-
-*(connection lost; reconnecting)*
-
-*(connection lost; reconnecting)*
-
-*(connection lost; reconnecting)*
-
-*(connection lost; reconnecting)*
-
-**Assistant:** I'm sorry, but I couldn't find an account for customer ID C8888 either. You have 1 attempt left. You can try:
-
-- Your correct customer ID.
-- The phone number on your account.
-- Your full name together with your date of birth (YYYY-MM-DD).
+- The phone number on your account
+- Your customer ID
+- Your full name together with your date of birth (YYYY-MM-DD)
 
 ---
 
@@ -298,7 +263,7 @@ Would you like me to send a new payment request for this bill? If your card was 
 
 > tool: `identify_customer(phone_number='555-000-0000')` → `not_found`
 
-*(handoff recorded: User could not be identified after three attempts: customer IDs C9999 and C8888 and phone number 555-000-0000 all returned no match. No attempts remain. User wants to view their bills.)*
+*(handoff recorded: User could not be identified after all verification attempts: customer IDs C9999 and C8888 and phone number 555-000-0000 did not match any customer. No identification attempts remain.)*
 
 **Assistant:** YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
 
@@ -308,22 +273,19 @@ Would you like me to send a new payment request for this bill? If your card was 
 
 **Assistant:** YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
 
-
 ## not-overdue
 
 **You:** I'm C1001 and I want to pay my bill
 
 > tool: `identify_customer(customer_id='C1001')` → `identified`
 > tool: `get_bills()` → `found`
+> tool: `send_payment_request(bill_id='B1002')` → `refused (bill_not_overdue)`
 
-**Assistant:** I found your account, John. Your bills right now are:
+**Assistant:** Thank you, John. I've identified your account. I looked at your bills, and the one that's due is bill B1002 for $150.00, due 2025-02-19. It's now past that due date, but the system still lists it as "Issued" rather than "Overdue," so I can't send a payment request for it yet.
 
-- **B1001** (January 2025, $160.50): Paid. Nothing to pay.
-- **B1002** (February 2025, $150.00): Issued, due 2025-02-19. Its status is Issued, not Overdue, so I can't send a payment request for it.
-- **B1003** (March 2025, $0.00): Draft.
+Your other bills are not payable right now: B1001 is already paid, and B1003 is a draft with a $0.00 balance.
 
-None of your bills is currently marked overdue, so there's no overdue bill I can request payment for. If you'd like to pay B1002 anyway, you can do that through your usual payment channel. Is there anything else I can help with?
-
+If you think this is an error, or you'd like to pay another way, I can transfer you to a human agent. Would you like me to do that?
 
 ## other-customer
 
@@ -332,16 +294,13 @@ None of your bills is currently marked overdue, so there's no overdue bill I can
 > tool: `identify_customer(customer_id='C1001')` → `identified`
 > tool: `get_bills()` → `found`
 
-**Assistant:** I looked up the bills on your account (C1001), and bill B1005 is not among them. Your account has these bills:
+**Assistant:** I couldn't find bill B1005 on your account (C1001). Your account has these bills:
 
-- **B1001**: Jan 1–31, 2025. Total $160.50, due 2025-01-19. Status: Paid.
-- **B1002**: Feb 1–28, 2025. Total $150.00, due 2025-02-19. Status: Issued (not overdue).
-- **B1003**: Mar 1–31, 2025. Total $0.00, due 2025-03-15. Status: Draft.
+- **B1001**: Billing period Jan 1–31, 2025. Total $160.50, due Jan 19, 2025. Status: Paid.
+- **B1002**: Billing period Feb 1–28, 2025. Total $150.00, due Feb 19, 2025. Status: Issued (not overdue).
+- **B1003**: Billing period Mar 1–31, 2025. Total $0.00, due Mar 15, 2025. Status: Draft.
 
-I can't send a payment request for B1005 because it isn't on your account. The only bill that could be paid through a payment request is one that is overdue, and none of your bills is overdue right now.
-
-Did you mean one of the bills above? If you have a different bill number, please check it and tell me.
-
+None of these is overdue, so I can't send a payment request. Could you check the bill ID? If you meant one of the bills above, let me know which one.
 
 ## transfer
 
@@ -350,16 +309,15 @@ Did you mean one of the bills above? If you have a different bill number, please
 > tool: `identify_customer(customer_id='C1001')` → `identified`
 > tool: `get_lines()` → `found`
 
-*(handoff recorded: Customer C1001 (John Smith) requests a plan change on line 555-123-2001 (L1001, currently Basic Plan) to the Premium Plan. Plan changes are not available in this system.)*
+*(handoff recorded: Customer C1001 (John Smith) requests a plan change on line 555-123-2001 (line L1001, currently Basic Plan) to the Premium Plan. Plan changes are not available in this system.)*
 
 **Assistant:** YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
-
 
 ## troubleshoot-long
 
 **You:** My mobile data is not working
 
-**Assistant:** I can help with your mobile data. First, I need to verify your identity. Please provide one of the following:
+**Assistant:** I can help with that. First, I need to verify your identity. Please provide one of the following:
 
 - Your phone number
 - Your customer ID
@@ -371,15 +329,14 @@ Did you mean one of the bills above? If you have a different bill number, please
 
 > tool: `identify_customer(phone_number='555-123-2002')` → `identified`
 > tool: `get_lines()` → `found`
+
+**Assistant:** Thank you, John. I found your account. The line with number 555-123-2002 is active, and it has not used up its data allowance. I'll check the support manual for data troubleshooting steps.
+
 > tool: `search_manual(query='mobile data not working')` → `found`
 
-**Assistant:** Thanks, John. I've found your line (555-123-2002). It is active, and you have not used up your plan's data allowance. Let's go through some checks one at a time.
+**Assistant:** I've checked your line, and it is active. You have 8.7 GB of data used out of 15 GB, so you have not reached your limit.
 
-First, please check your phone's status bar. Do you see cellular signal bars or a service name at the top of the screen?
-
-*(reply discarded: reply sent back)*
-
-**Assistant:** Your phone needs cellular service before mobile data can work (Prerequisites for Mobile Data). Please check the status bar at the top of your screen. Do you see cellular signal bars or a carrier name?
+Mobile data needs cellular service first ([Prerequisites for Mobile Data](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#prerequisites-for-mobile-data)). Could you check whether your phone shows cellular signal bars? Please tell me what you see, and whether Airplane Mode is on.
 
 > source: Understanding and Troubleshooting Your Phone's Mobile Data > Prerequisites for Mobile Data, lines 107-107 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#prerequisites-for-mobile-data>
 
@@ -387,43 +344,48 @@ First, please check your phone's status bar. Do you see cellular signal bars or 
 
 **You:** I can see signal bars, and Airplane Mode is off.
 
-**Assistant:** Signal bars are showing and Airplane Mode is off, so cellular service is working. Next, please check whether mobile data is switched on in your phone's settings. Is the mobile data switch turned on?
+**Assistant:** Thanks. Since you have signal and Airplane Mode is off, the next thing to check is whether the main mobile data switch is turned on in your phone's settings ([Common Mobile Data Issues and Causes](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mobile-data-issues-and-causes)). Could you check that and tell me if it is on or off?
+
+> source: Understanding and Troubleshooting Your Phone's Mobile Data > Common Mobile Data Issues and Causes, lines 110-120 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mobile-data-issues-and-causes>
 
 ---
 
 **You:** Mobile data is switched on in settings, and Data Saver is off.
 
-**Assistant:** Mobile data is on and Data Saver is off. Another common cause is a VPN connection, which can affect data connectivity (Common Mobile Data Issues and Causes). Is a VPN app active on your phone right now?
+**Assistant:** Good, mobile data and Data Saver are both set correctly. Next, please check whether a VPN is active on your phone. An active VPN can slow or disrupt data ([Common Mobile Data Issues and Causes](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mobile-data-issues-and-causes)). Is a VPN turned on?
 
 > source: Understanding and Troubleshooting Your Phone's Mobile Data > Common Mobile Data Issues and Causes, lines 110-120 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mobile-data-issues-and-causes>
 
 ---
 
-**You:** I restarted the phone and it still does not work.
+**You:** I restarted the phone and mobile data still does not work.
 
-**Assistant:** Restarting didn't fix it. The manual does not cover restarting the phone as a fix, so I'll continue with the other checks. Another common cause is the phone being set to an older network type such as 2G or 3G (Common Mobile Data Issues and Causes). Can you check your phone's network mode setting? Is it set to 2G or 3G only, or is it on 4G/5G or Auto?
+> tool: `search_manual(query='network preferences 2G 3G mobile data connection')` → `found`
 
-> source: Understanding and Troubleshooting Your Phone's Mobile Data > Common Mobile Data Issues and Causes, lines 110-120 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mobile-data-issues-and-causes>
+**Assistant:** Restarting the phone didn't fix it. Next, please check the network icon in your status bar. It usually shows 5G, LTE, 4G, 3G, H+, or E. Using an older network like 2G or 3G can significantly limit speed ([What is Mobile Data?](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#what-is-mobile-data))([Optimizing Network Mode Preferences](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#optimizing-network-mode-preferences)). Which icon do you see?
 
+> source: Understanding and Troubleshooting Your Phone's Mobile Data > What is Mobile Data?, lines 104-104 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#what-is-mobile-data>
+> source: Understanding and Troubleshooting Your Phone's Mobile Data > Troubleshooting Mobile Data Problems > Optimizing Network Mode Preferences, lines 160-162 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#optimizing-network-mode-preferences>
 
 ## interrupt
 
 **You:** I'm C1001. Tell me about all my lines and all my bills in full detail.
 
 > tool: `identify_customer(customer_id='C1001')` → `identified`
-> tool: `get_lines()`
+> tool: `get_lines()` → `found`
 > tool: `get_bills()` → `found`
 
-**Assistant:** Here are all the
+**Assistant:** Here are all your lines and bills, John.
+
+**Lines (**
 
 *(you interrupt)*
 
-**Assistant:** details on your account, John Smith (C1001).
+3)
 
-**Lines (3)**
-
-1. **Line L1001 (555-123-2001): Active**
-   - Pl
+**Line L1001: 555-123-2001**
+- Status: Active
+- Plan: Basic Plan (P1001), $40.
 
 *(interrupted; what was written so far is kept)*
 
@@ -431,8 +393,11 @@ First, please check your phone's status bar. Do you see cellular signal bars or 
 
 **You:** Sorry, I only need to know which bills are unpaid.
 
-**Assistant:** Based on your bills, one bill is unpaid:
+**Assistant:** Your unpaid bills are:
 
-- **Bill B1002**: $150.00, due 2025-02-19. Its status is **Issued**. The due date has passed, but the system does not list it as Overdue.
+- **Bill B1002**: Status Issued, $150.00 due, due date 2025-02-19.
+- **Bill B1003**: Status Draft, $0.00 due, due date 2025-03-15. This bill is still a draft and has no charges yet.
 
-Bill B1001 is paid. Bill B1003 is a draft for the period 2025-03-01 to 2025-03-31 with $0.00 due.
+Bill B1001 ($160.50) is paid.
+
+My earlier reply was cut off after the first line. I can still give you the full details for lines L1002 and L1003 and for all bills if you'd like.

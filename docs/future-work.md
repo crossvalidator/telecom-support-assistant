@@ -37,6 +37,10 @@ What is not built. The limitations these come from are listed in
 
 ## Engineering
 
+- **A deadline on a stalled model call.** A turn's time limit is checked
+  between model calls. In the real-model runs a provider stopped answering
+  mid-call, and the turn stayed running for minutes with the conversation's
+  next message waiting behind it.
 - **A migration tool** for the schema, and typed models (SQLAlchemy) in place
   of one SQL file and plain queries.
 - **Redaction** of customer text in traces and events.

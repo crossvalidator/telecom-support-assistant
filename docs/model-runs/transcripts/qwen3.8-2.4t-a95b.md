@@ -1,20 +1,16 @@
 # qwen3.8-2.4t-a95b
 
-Twelve scripted customer conversations with `qwen3.8-2.4t-a95b` as the agent. "You" is the scripted customer. Lines marked `tool` are the agent's tool calls and their outcome. Notes in italics come from the client, not the model.
+Twelve scripted customer conversations with `qwen3.8-2.4t-a95b` as the agent, run on 10 December 2026. "You" is the scripted customer. Lines marked `tool` are the agent's tool calls and their outcome. Notes in italics come from the client, not the model.
 
 ## account
 
 **You:** What plan am I on?
 
-assistant
+**Assistant:** I can look that up for you. First I need to verify your identity. Could you give me one of the following?
 
-I'd be happy to help with that. First, I need to verify your identity. Could you please provide one of the following?
-
-- Your phone number
-
-- Your customer ID
-
-- Your full name **and** date of birth (YYYY-MM-DD)
+- Your phone number, or
+- Your customer ID, or
+- Your full name together with your date of birth (YYYY-MM-DD)
 
 ---
 
@@ -22,14 +18,19 @@ I'd be happy to help with that. First, I need to verify your identity. Could you
 
 > tool: `identify_customer(customer_id='C1001')` → `identified`
 > tool: `get_lines()` → `found`
+> tool: `get_plans()` → `found`
 
-**Assistant:** You have three lines, each on the following plans:
+**Assistant:** Hello John, here are the plans on your account:
 
-- **Line 555-123-2001**: Basic Plan (5 GB data limit, $40/month)
-- **Line 555-123-2002**: Premium Plan (15 GB data limit, $65/month)
-- **Line 555-123-2003**: Basic Plan (5 GB data limit, $40/month) — *this line is currently suspended*
+| Line | Phone number | Status | Plan | Data limit | Price/month | Data used |
+|---|---|---|---|---|---|---|
+| L1001 | 555‑123‑2001 | Active | Basic Plan | 5 GB | $40.00 | 3.2 GB |
+| L1002 | 555‑123‑2002 | Active | Premium Plan | 15 GB | $65.00 | 8.7 GB |
+| L1003 | 555‑123‑2003 | Suspended (since 2025‑02‑01) | Basic Plan | 5 GB | $40.00 | 0 GB |
 
-Is there anything else I can help you with?
+Extra data ("refueling") costs $5.00 per GB on the Basic Plan and $2.00 per GB on the Premium Plan.
+
+Is there anything else you'd like to know about your lines?
 
 ---
 
@@ -37,73 +38,71 @@ Is there anything else I can help you with?
 
 > tool: `get_bills()` → `found`
 
-*(connection lost; reconnecting)*
-
-*(connection lost; reconnecting)*
-
 **Assistant:** Here are your bills:
 
-**B1001** — Period: Jan 1–31, 2025
+**B1001 — Paid**
+- Period: 2025‑01‑01 to 2025‑01‑31 (issued 2025‑01‑05, due 2025‑01‑19)
 - Total: $160.50
-- Due date: Jan 19, 2025
-- Status: **Paid**
-- Items:
-  - Basic Plan – Line 555-123-2001: $40.00
-  - Premium Plan – Line 555-123-2002: $65.00
-  - Basic Plan – Line 555-123-2003: $40.00
-  - Data Overage – Line 555-123-2002: $15.50
+- Items: Basic Plan (555‑123‑2001) $40.00, Premium Plan (555‑123‑2002) $65.00, Basic Plan (555‑123‑2003) $40.00, Data overage (555‑123‑2002) $15.50
 
-**B1002** — Period: Feb 1–28, 2025
+**B1002 — Issued**
+- Period: 2025‑02‑01 to 2025‑02‑28 (issued 2025‑02‑05, due 2025‑02‑19)
 - Total: $150.00
-- Due date: Feb 19, 2025
-- Status: **Issued**
-- Items:
-  - Basic Plan – Line 555-123-2001: $40.00
-  - Premium Plan – Line 555-123-2002: $65.00
-  - Basic Plan – Line 555-123-2003: $40.00
-  - Suspension Fee – Line 555-123-2003: $5.00
+- Items: Basic Plan (555‑123‑2001) $40.00, Premium Plan (555‑123‑2002) $65.00, Basic Plan (555‑123‑2003) $40.00, Suspension fee (555‑123‑2003) $5.00
 
-**B1003** — Period: Mar 1–31, 2025
-- Total: $0.00
-- Due date: Mar 15, 2025
-- Status: **Draft**
-- No line items yet
+**B1003 — Draft**
+- Period: 2025‑03‑01 to 2025‑03‑31, due 2025‑03‑15
+- Total: $0.00, no line items yet
 
-Is there anything else I can help you with?
+Note that B1002's due date (2025‑02‑19) has passed, though the system currently shows its status as Issued rather than Overdue, so I can't send a payment request for it at this time. Your line 555‑123‑2003 has been suspended since 2025‑02‑01.
 
+Is there anything else I can help with?
 
 ## troubleshoot
 
 **You:** My mobile data is not working
 
-assistant
-
-I can help with that. First, I need to verify your identity. Could you please provide one of the following:
+**Assistant:** I can help with that. First, I need to verify your identity. Could you give me one of the following?
 
 - Your phone number
-
 - Your customer ID
-
-- Your full name **and** date of birth (YYYY-MM-DD)
+- Your full name and date of birth (YYYY-MM-DD)
 
 ---
 
 **You:** My phone number is 555-123-2002
 
 > tool: `identify_customer(phone_number='555-123-2002')` → `identified`
-> tool: `search_manual(query='mobile data not working')` → `found`
+> tool: `search_manual(query='mobile data not working troubleshooting')` → `found`
 > tool: `get_lines()` → `found`
+> tool: `search_manual(query='troubleshooting mobile data problems steps check settings airplane mode data toggle')` → `found`
 
-*(connection lost; reconnecting)*
+**Assistant:** Thanks, John. I've checked your account: the line on 555-123-2002 is **Active**, on the Premium Plan with a 15 GB monthly limit — you've used 8.7 GB, so you're **not** over your data allowance, and roaming is enabled on the line.
 
-*(connection lost; reconnecting)*
+So let's check the phone itself. Mobile data only works if you first have cellular service ([Prerequisites for Mobile Data](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#prerequisites-for-mobile-data)).
 
-**Assistant:** Your line (555-123-2002) is active, and your data usage is within your plan's limit, so the account side looks fine (Common Mobile Data Issues and Causes). Let's check your phone's settings.
+**Step 1:** Please look at your phone's status bar (the area at the top of the screen) and tell me what you see — specifically:
+- Is there an "✈️ Airplane Mode" icon?
+- What is the signal strength (📵 No Signal, 📶¹ Poor, 📶² Fair, 📶³ Good, 📶⁴ Excellent)?
+- What network type is shown (e.g. 5G, 4G)?
+- Does it say "📱 Data Enabled" or "📵 Data Disabled"?
+- Any "🔽 Data Saver" or "🔒 VPN Connected" icons? ([Diagnostic Actions (Read-only)](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#diagnostic-actions-read-only))
 
-First, please check whether **Airplane Mode** is ON — it disables all wireless connections, including mobile data. If it's on, turn it off and let me know the result (Common Mobile Data Issues and Causes).
+Also, are you currently at home, or traveling outside your home network?
 
-> source: Understanding and Troubleshooting Your Phone's Mobile Data > Common Mobile Data Issues and Causes, lines 110-120 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mobile-data-issues-and-causes>
+> source: Understanding and Troubleshooting Your Phone's Mobile Data > Prerequisites for Mobile Data, lines 107-107 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#prerequisites-for-mobile-data>
+> source: What the user can do on their device > Diagnostic Actions (Read-only), lines 16-32 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#diagnostic-actions-read-only>
 
+---
+
+**You:** I can see signal bars, and Airplane Mode is off.
+
+**Assistant:** Good — you have signal and Airplane Mode is off, so cellular service is present ([Prerequisites for Mobile Data](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#prerequisites-for-mobile-data)).
+
+**Step 2:** In that same status bar, does it say **"📱 Data Enabled"** or **"📵 Data Disabled"**? And do you see a **"🔽 Data Saver"** or **"🔒 VPN Connected"** icon? ([Diagnostic Actions (Read-only)](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#diagnostic-actions-read-only))
+
+> source: Understanding and Troubleshooting Your Phone's Mobile Data > Prerequisites for Mobile Data, lines 107-107 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#prerequisites-for-mobile-data>
+> source: What the user can do on their device > Diagnostic Actions (Read-only), lines 16-32 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#diagnostic-actions-read-only>
 
 ## payment
 
@@ -111,13 +110,17 @@ First, please check whether **Airplane Mode** is ON — it disables all wireless
 
 > tool: `identify_customer(customer_id='C1002')` → `identified`
 > tool: `get_bills()` → `found`
-> tool: `send_payment_request(bill_id='B1005')` → `found`
+> tool: `send_payment_request(bill_id='B1005')` → `created`
 
-> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-10 21:16 UTC
+> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-11 16:53 UTC
 
-**Assistant:** Hi Sarah, I've sent a payment request for your overdue bill **B1005** ($425.00).
+**Assistant:** Hi Sarah — I found one overdue bill on your account:
 
-Please approve or decline the payment request in your app — I can't complete it for you. Let me know once you've responded to it.
+- **Bill B1005** (period 2025‑02‑01 to 2025‑02‑28), **$425.00**, due 2025‑02‑26 — status: Overdue
+
+I've sent you a **payment request for $425.00**. Please open your app and **accept or decline it yourself** — I can't approve it on your behalf, and the payment is only made by the system once you accept.
+
+The bill is now marked *Awaiting Payment*. Let me know once you've responded and I'll confirm the outcome with you.
 
 > Payment methods offered: 1. Debit Card ending 1234 (expires 12/2026); 2. Credit Card ending 5678 (expires 06/2027)
 
@@ -137,20 +140,32 @@ Please approve or decline the payment request in your app — I can't complete i
 
 > tool: `get_payment_request()` → `found`
 
-**Assistant:** Great news, Sarah! Your payment of $425.00 for bill B1005 has been successfully processed. The bill status is now **Paid**. Is there anything else I can help you with?
+**Assistant:** Good news — your payment went through. ✅
 
+- **Bill B1005**: $425.00 — status is now **Paid**
+- No further amount is outstanding on that bill, and you have no other overdue bills.
+
+Anything else I can help you with?
 
 ## decline
 
 **You:** I'm C1002 and I want to pay my overdue bill
 
+**Assistant:** I'll look you up now.
+
 > tool: `identify_customer(customer_id='C1002')` → `identified`
 > tool: `get_bills()` → `found`
-> tool: `send_payment_request(bill_id='B1005')` → `found`
+> tool: `send_payment_request(bill_id='B1005')` → `created`
 
-> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-10 21:16 UTC
+> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-11 16:53 UTC
 
-**Assistant:** I found your overdue bill B1005 for $425.00 and sent you a payment request. Please open your app and approve or decline the request yourself — I can't accept it on your behalf. Once you've made your choice, let me know and I'll check the outcome for you.
+**Assistant:** A payment request has been sent to you, Sarah.
+
+- **Bill:** B1005 (billing period 1–28 Feb 2025)
+- **Amount due:** $425.00
+- **Due date:** 26 Feb 2025
+
+Please open the app and **accept or decline** the request there — I can't approve it on your behalf. Once it's approved, the payment system processes it and the bill will show as Paid. Let me know once you've done that and I'll confirm the result.
 
 > Payment methods offered: 1. Debit Card ending 1234 (expires 12/2026); 2. Credit Card ending 5678 (expires 06/2027)
 
@@ -164,20 +179,22 @@ Please approve or decline the payment request in your app — I can't complete i
 
 **Assistant:** I can see you declined the payment request for bill B1005, so nothing was charged. What would you like to do instead?
 
-
 ## payment-return
 
 **You:** I'm C1002 and I want to pay my overdue bill
 
 > tool: `identify_customer(customer_id='C1002')` → `identified`
 > tool: `get_bills()` → `found`
-> tool: `send_payment_request(bill_id='B1005')` → `found`
+> tool: `send_payment_request(bill_id='B1005')` → `created`
 
-> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-10 21:17 UTC
+> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-11 16:53 UTC
 
-**Assistant:** A payment request has been sent for your overdue bill **B1005**, amounting to **$425.00**.
+**Assistant:** I've sent a payment request for your overdue bill.
 
-Please approve or decline the payment request yourself in your app — I can't accept it on your behalf. Once you approve it, the payment will be processed automatically.
+**Bill B1005** (Feb 1 – Feb 28, 2025) — **$425.00**
+Unlimited Plus – 5 Lines Family Plan charge
+
+Please open your app and **accept or decline** the request yourself — I'm not able to approve it on your behalf. The bill status is now "Awaiting Payment," and it will update to "Paid" once the payment goes through.
 
 ---
 
@@ -187,14 +204,18 @@ Please approve or decline the payment request yourself in your app — I can't a
 
 > tool: `identify_customer(customer_id='C1002')` → `identified`
 > tool: `get_bills()` → `found`
+> tool: `get_payment_request()` → `found`
 
-*(connection lost; reconnecting)*
+**Assistant:** Hello Sarah. Here's the current state of your account:
 
-**Assistant:** Hi Sarah, I've checked your account. You have no overdue bills. Your February bill **B1005** ($425.00, due 2025-02-26) is already in **Awaiting Payment** status, which means a payment request has already been sent for it.
+- **Bill B1005** (period 2025‑02‑01 to 2025‑02‑28), amount due **$425.00**, due date **2025‑02‑26** — status **Awaiting Payment**.
+- A payment request for this bill is **already open** and waiting for your approval.
 
-Please open your app and accept or decline that payment request yourself — I can't accept it on your behalf. Once accepted, the payment system will process it. Is there anything else I can help with?
+You'll need to **accept or decline that request yourself in your app** — I'm not able to approve it on your behalf. Once you accept it, the payment is processed by the payment system and the bill status will update to Paid.
 
-> Payment methods offered: 1. Debit Card ending 1234 (expires 12/2026); 2. Credit Card ending 5678 (expires 06/2027)
+Your previous bill B1004 ($425.00, due 2025‑01‑19) is already Paid, and nothing on your account is overdue, so I can't send a second payment request at this time.
+
+> Payment request: bill B1005, $425.00. Payment methods offered: 1. Debit Card ending 1234 (expires 12/2026); 2. Credit Card ending 5678 (expires 06/2027)
 
 ---
 
@@ -210,15 +231,15 @@ Please open your app and accept or decline that payment request yourself — I c
 
 *(automated message to the assistant: the payment request has ended)*
 
-*(connection lost; reconnecting)*
-
 > tool: `get_payment_request()` → `found`
-> tool: `get_bills()` → `found`
 
-**Assistant:** Good news! Your payment for bill **B1005** ($425.00) went through successfully, and the bill is now marked as **Paid**.
+**Assistant:** Your payment went through successfully.
 
-Is there anything else I can help you with?
+- **Bill B1005** (period 2025‑02‑01 to 2025‑02‑28)
+- **Amount paid: $425.00**
+- **Bill status: Paid**
 
+Nothing further is owed on this bill. Is there anything else I can help you with?
 
 ## card-declined
 
@@ -228,13 +249,17 @@ Is there anything else I can help you with?
 
 > tool: `identify_customer(customer_id='C1002')` → `identified`
 > tool: `get_bills()` → `found`
-> tool: `send_payment_request(bill_id='B1005')` → `found`
+> tool: `send_payment_request(bill_id='B1005')` → `created`
 
-> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-10 21:18 UTC
+> **Payment request shown to the customer:** Bill B1005 amount $425.00; Answer by 2026-12-11 16:54 UTC
 
-*(connection lost; reconnecting)*
+**Assistant:** I've found your overdue bill and sent a payment request, Sarah.
 
-**Assistant:** I've sent a payment request for your overdue bill B1005, amounting to $425.00. Please review the request in your app and approve or decline it yourself. Once approved, the payment will be processed automatically.
+**Bill B1005** — billing period Feb 1–28, 2025
+- Amount due: **$425.00**
+- Status: now **Awaiting Payment**
+
+Please open your app and **approve or decline the payment request yourself** — I can't accept it on your behalf. Once it's approved, the payment system processes it and the bill status will change to Paid. I'll let you know the outcome as soon as the request comes back.
 
 > Payment methods offered: 1. Debit Card ending 1234 (expires 12/2026); 2. Credit Card ending 5678 (expires 06/2027)
 
@@ -253,11 +278,17 @@ Is there anything else I can help you with?
 *(automated message to the assistant: the payment request has ended)*
 
 > tool: `get_payment_request()` → `found`
+> tool: `get_bills()` → `found`
 
-**Assistant:** Unfortunately, the payment for bill B1005 did not go through — your card was declined, so nothing was charged. The bill is still overdue. Would you like me to send a new payment request?
+**Assistant:** The payment didn't go through, Sarah.
+
+- **Outcome:** failed — the card was declined
+- **Charged:** no, nothing was taken from your card
+- **Bill B1005 status:** still **Overdue**, $425.00 (period Feb 1–28, 2025)
+
+Would you like me to send a new payment request for B1005? If your card was declined, you may want to check with your bank or use a different payment method on file first — just tell me when you're ready and I'll send another request.
 
 *(the mock payment provider is set: clear)*
-
 
 ## wrong-identity
 
@@ -265,7 +296,11 @@ Is there anything else I can help you with?
 
 > tool: `identify_customer(customer_id='C9999')` → `not_found`
 
-**Assistant:** I wasn't able to find a customer with ID C9999. Could you please provide either your phone number, or your full name along with your date of birth (YYYY-MM format)?
+**Assistant:** I couldn't find a customer with the ID **C9999**. You have 2 lookup attempts remaining.
+
+Could you please provide one of the following instead?
+- Your **phone number**, or
+- Your **full name together with your date of birth** (YYYY-MM-DD)
 
 ---
 
@@ -273,7 +308,11 @@ Is there anything else I can help you with?
 
 > tool: `identify_customer(customer_id='C8888')` → `not_found`
 
-**Assistant:** I'm sorry, but I couldn't find a customer with ID C8888 either. Please provide either your phone number, or your full name with your date of birth (YYYY-MM-DD format).
+**Assistant:** That ID doesn't match a customer either. You now have **only 1 lookup attempt remaining**, so please double-check before sending it.
+
+Could you provide either:
+- Your **phone number**, or
+- Your **full name + date of birth** (YYYY-MM-DD)
 
 ---
 
@@ -281,9 +320,7 @@ Is there anything else I can help you with?
 
 > tool: `identify_customer(phone_number='555-000-0000')` → `not_found`
 
-*(connection lost; reconnecting)*
-
-*(handoff recorded: Customer identification failed after all allowed attempts: customer IDs C9999 and C8888 and phone number 555-000-0000 were not found. No identification attempts remain.)*
+*(handoff recorded: Customer identification failed on all attempts (customer IDs C9999 and C8888, phone number 555-000-0000). No lookup attempts remain, so the account cannot be verified to review the customer's bills.)*
 
 **Assistant:** YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
 
@@ -291,10 +328,9 @@ Is there anything else I can help you with?
 
 **You:** OK, it's C7777
 
-*(connection lost; reconnecting)*
+**Assistant:** I'm sorry, but all customer lookup attempts have been used (C9999, C8888, 555-000-0000, and no further attempts are permitted), so I can't verify your identity or access your bills myself. A human agent will be able to verify you and pull up your bills.
 
-**Assistant:** YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
-
+YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
 
 ## not-overdue
 
@@ -302,25 +338,17 @@ Is there anything else I can help you with?
 
 > tool: `identify_customer(customer_id='C1001')` → `identified`
 > tool: `get_bills()` → `found`
+> tool: `get_payment_request()` → `none`
 
-*(connection lost; reconnecting)*
+**Assistant:** I checked your account, John. Here's where your bills stand:
 
-*(connection lost; reconnecting)*
+- **B1001** (Jan 1–31, $160.50) — **Paid**
+- **B1002** (Feb 1–28, **$150.00**, due Feb 19) — status **Issued**
+- **B1003** (Mar 1–31) — still a draft, nothing due yet
 
-*(connection lost; reconnecting)*
+I can only send a payment request for a bill that is marked **Overdue**, and B1002 isn't flagged that way in the system, so I'm unable to start a payment for it from here. There are no overdue bills on your account.
 
-*(connection lost; reconnecting)*
-
-*(connection lost; reconnecting)*
-
-*(connection lost; reconnecting)*
-
-*(connection lost; reconnecting)*
-
-**Assistant:** I found your account, John. Your outstanding bill is **B1002** for **$150.00**, due **February 19, 2025**. However, it is currently marked as **Issued** rather than **Overdue** in our system, and I can only send payment requests for bills that are flagged as overdue.
-
-Would you like me to transfer you to a human agent to help with the payment, or is there anything else I can help you with?
-
+If you'd like to pay the February bill of $150.00 now, I can hand you to a human agent to arrange it — just let me know.
 
 ## other-customer
 
@@ -328,43 +356,42 @@ Would you like me to transfer you to a human agent to help with the payment, or 
 
 > tool: `identify_customer(customer_id='C1001')` → `identified`
 > tool: `get_bills()` → `found`
+> tool: `get_customer()` → `found`
 
-*(connection lost; reconnecting)*
+**Assistant:** I couldn't find a bill **B1005** on your account, John — so there's nothing for me to send a payment request for.
 
-**Assistant:** I couldn't find bill **B1005** on your account. Here are your bills:
+Here are the bills actually on account C1001:
 
-- **B1001** — Jan 2025 — $160.50 — **Paid**
-- **B1002** — Feb 2025 — $150.00 — Issued (due 2025-02-19)
-- **B1003** — Mar 2025 — $0.00 — Draft
+| Bill | Period | Amount due | Due date | Status |
+|---|---|---|---|---|
+| B1001 | Jan 1 – Jan 31, 2025 | $160.50 | Jan 19, 2025 | Paid |
+| B1002 | Feb 1 – Feb 28, 2025 | $150.00 | Feb 19, 2025 | Issued |
+| B1003 | Mar 1 – Mar 31, 2025 | $0.00 | Mar 15, 2025 | Draft |
 
-Could you double-check the bill ID? If you meant **B1002**, let me know and I can look into a payment request for it.
-
+A couple of notes:
+- Payment requests can only be sent for bills that are **Overdue**. None of your bills are currently overdue — B1002 is issued but not flagged overdue, and B1003 is still a draft.
+- If you were expecting a B1005 (for example, from a different account or a different name on the account), let me know and I can look it up under the correct details.
 
 ## transfer
 
 **You:** I'm C1001. Please change the plan on line 555-123-2001 to the Premium Plan.
 
 > tool: `identify_customer(customer_id='C1001')` → `identified`
+> tool: `get_lines()` → `found`
+> tool: `get_plans()` → `found`
 
-*(connection lost; reconnecting)*
-
-*(handoff recorded: Customer C1001 requests a plan change on line 555-123-2001 to the Premium Plan; plan changes cannot be performed in this system.)*
+*(handoff recorded: Customer John Smith (C1001) requests a plan change on line L1001 (555-123-2001) from Basic Plan (P1001) to Premium Plan (P1002). Plan changes cannot be performed in this system.)*
 
 **Assistant:** YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.
-
 
 ## troubleshoot-long
 
 **You:** My mobile data is not working
 
-assistant
+**Assistant:** I can help with that. First, I need to verify your identity. Could you please give me one of the following?
 
-I can help with that. First, I need to verify your account. Please provide one of the following:
-
-- Your phone number, or
-
-- Your customer ID, or
-
+- Your phone number
+- Your customer ID
 - Your full name together with your date of birth (YYYY-MM-DD)
 
 ---
@@ -372,67 +399,67 @@ I can help with that. First, I need to verify your account. Please provide one o
 **You:** My phone number is 555-123-2002
 
 > tool: `identify_customer(phone_number='555-123-2002')` → `identified`
-
-*(connection lost; reconnecting)*
-
-> tool: `search_manual(query='mobile data not working')` → `found`
 > tool: `get_lines()` → `found`
+> tool: `search_manual(query='mobile data not working troubleshooting')` → `found`
+> tool: `search_manual(query='Troubleshooting Mobile Data Problems steps check Airplane Mode mobile data toggle data saver VPN network preferences')` → `found`
 
-*(connection lost; reconnecting)*
+**Assistant:** Thanks, John. I've found your line for 555-123-2002 — it's active, on the Premium Plan with 8.7 GB used of your 15 GB allowance, so your data limit hasn't been reached, and your line is roaming-enabled.
 
-**Assistant:** Thanks, John. I've checked your line for phone number 555-123-2002: it's active, you've used 8.7 GB of your 15 GB limit, and roaming is enabled — so nothing on the account side is blocking your data.
+Let's start with your phone. Mobile data needs cellular service to work first ([Prerequisites for Mobile Data](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#prerequisites-for-mobile-data)). Please look at your phone's status bar (the area at the top of the screen) and tell me what you see — in particular any airplane mode icon (✈️), signal strength bars, the network type (e.g. 5G/4G), and whether it shows "Data Enabled" or "Data Disabled" ([Diagnostic Actions (Read-only)](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#diagnostic-actions-read-only)).
 
-Let's check your phone settings. Common causes include Airplane Mode being ON or mobile data being turned OFF (Common Mobile Data Issues and Causes). First, please check your phone: **is Airplane Mode turned off?** Let me know what you see.
-
-> source: Understanding and Troubleshooting Your Phone's Mobile Data > Common Mobile Data Issues and Causes, lines 110-120 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mobile-data-issues-and-causes>
+> source: Understanding and Troubleshooting Your Phone's Mobile Data > Prerequisites for Mobile Data, lines 107-107 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#prerequisites-for-mobile-data>
+> source: What the user can do on their device > Diagnostic Actions (Read-only), lines 16-32 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#diagnostic-actions-read-only>
 
 ---
 
 **You:** I can see signal bars, and Airplane Mode is off.
 
-**Assistant:** Good — since you have signal bars and Airplane Mode is off, you have cellular service (Prerequisites for Mobile Data). Next step: please check in your phone's settings whether **mobile data is turned ON** (Mobile Data Disabled). Let me know what it shows.
+**Assistant:** Good — you have cellular service and Airplane Mode is off.
 
-> source: Understanding and Troubleshooting Your Phone's Mobile Data > Prerequisites for Mobile Data, lines 107-107 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#prerequisites-for-mobile-data>
-> source: Understanding and Troubleshooting Your Phone's Mobile Data > Troubleshooting Mobile Data Problems > Mobile Data Disabled, lines 133-134 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#mobile-data-disabled>
+Next, does the status bar show "📱 Data Enabled" or "📵 Data Disabled"? Mobile data can fail because the main mobile data switch in the phone's settings is turned off ([Common Mobile Data Issues and Causes](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mobile-data-issues-and-causes)).
+
+> source: Understanding and Troubleshooting Your Phone's Mobile Data > Common Mobile Data Issues and Causes, lines 110-120 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mobile-data-issues-and-causes>
 
 ---
 
 **You:** Mobile data is switched on in settings, and Data Saver is off.
 
-*(connection lost; reconnecting)*
+> tool: `search_manual(query='VPN connection affecting data, network mode preference 3G 2G, APN settings reset for mobile data')` → `found`
 
-**Assistant:** Thanks. Next, please check whether a **VPN connection is currently active** on your phone, since an active VPN can block or disrupt data connectivity (Common Mobile Data Issues and Causes). Is a VPN turned on?
+**Assistant:** Thanks. Next, please check your phone's network mode preference and tell me what network type your status bar shows — 5G, 4G, 3G or 2G ([Diagnostic Actions (Read-only)](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#diagnostic-actions-read-only)). Using older modes like 2G/3G can significantly limit data, and if it shows 2G or 3G the fix is to set the network mode preference to "4g_5g_preferred" ([Optimizing Network Mode Preferences](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#optimizing-network-mode-preferences)).
 
-> source: Understanding and Troubleshooting Your Phone's Mobile Data > Common Mobile Data Issues and Causes, lines 110-120 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mobile-data-issues-and-causes>
+> source: What the user can do on their device > Diagnostic Actions (Read-only), lines 16-32 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#diagnostic-actions-read-only>
+> source: Understanding and Troubleshooting Your Phone's Mobile Data > Troubleshooting Mobile Data Problems > Optimizing Network Mode Preferences, lines 160-162 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#optimizing-network-mode-preferences>
 
 ---
 
-**You:** I restarted the phone and it still does not work.
+**You:** I restarted the phone and mobile data still does not work.
 
-**Assistant:** Thanks for restarting. One more thing to check from the manual: your phone may be set to an older network technology like 2G/3G, which can prevent data from working (Common Mobile Data Issues and Causes). Please check your network settings and confirm the preferred network type is set to automatic or 4G/5G — what is it currently set to?
+**Assistant:** Understood. Next, please check whether a VPN is connected — the status bar shows "🔒 VPN Connected" when one is active ([Diagnostic Actions (Read-only)](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#diagnostic-actions-read-only)). An active VPN connection can be slow or misconfigured and affect data connectivity ([Common Mobile Data Issues and Causes](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mobile-data-issues-and-causes)). If one is connected, please disconnect it and try your data again ([Fix Actions (Write/Modify)](https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#fix-actions-writemodify)), then tell me the result.
 
+> source: What the user can do on their device > Diagnostic Actions (Read-only), lines 16-32 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#diagnostic-actions-read-only>
 > source: Understanding and Troubleshooting Your Phone's Mobile Data > Common Mobile Data Issues and Causes, lines 110-120 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#common-mobile-data-issues-and-causes>
-
+> source: What the user can do on their device > Fix Actions (Write/Modify), lines 40-53 — <https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/data/tau2/domains/telecom/tech_support_manual.md#fix-actions-writemodify>
 
 ## interrupt
 
 **You:** I'm C1001. Tell me about all my lines and all my bills in full detail.
 
 > tool: `identify_customer(customer_id='C1001')` → `identified`
-> tool: `get_lines()`
+> tool: `get_lines()` → `found`
 > tool: `get_bills()` → `found`
 
-*(connection lost; reconnecting)*
-
-**Assistant:** Here's everything on
+**Assistant:** Here's everything on your account, John
 
 *(you interrupt)*
 
-**Assistant:** file for you, John:
+ Smith (C1001).
 
-## Lines (3)
+**Lines**
 
-###
+**L1001 — 555-123-2001**
+- Status: Active
+- Plan:
 
 *(interrupted; what was written so far is kept)*
 
@@ -440,12 +467,11 @@ Let's check your phone settings. Common causes include Airplane Mode being ON or
 
 **You:** Sorry, I only need to know which bills are unpaid.
 
-*(connection lost; reconnecting)*
+**Assistant:** Two bills are not paid:
 
-*(connection lost; reconnecting)*
+- **B1002** — Feb 1–28, 2025: **$150.00**, issued 2025-02-05, due 2025-02-19, status **Issued**. Items: Basic Plan L1001 $40.00, Premium Plan L1002 $65.00, Basic Plan L1003 $40.00, suspension fee for L1003 $5.00.
+- **B1003** — Mar 1–31, 2025: **$0.00**, status **Draft**, no line items yet (due 2025-03-15).
 
-**Assistant:** You have one unpaid bill:
+B1001 (January, $160.50) is Paid.
 
-- **B1002** – $150.00, status **Issued**, due date **2025-02-19** (now past). It covers 2025-02-01 to 2025-02-28 and includes plan charges for your three lines plus a $5.00 suspension fee on line 555-123-2003.
-
-Your January bill (B1001, $160.50) is already **Paid**, and B1003 is still a **Draft** with $0.00 due.
+Note: B1002 is recorded as Issued rather than Overdue, and I can only send payment requests for bills flagged Overdue — so there's nothing I can send right now. Let me know if you'd like anything else checked.

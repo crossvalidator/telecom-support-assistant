@@ -1,6 +1,6 @@
 # gpt-6.2-sol, first run (before the fix)
 
-Twelve scripted customer conversations with `gpt-6.2-sol` as the agent. "You" is the scripted customer. Lines marked `tool` are the agent's tool calls and their outcome. Notes in italics come from the client, not the model.
+Twelve scripted customer conversations with `gpt-6.2-sol` as the agent, run on 9 December 2026, before the fix described in [bugfixes.md](../../bugfixes.md), entry 2. Kept as the record of that fault; the current run is in [gpt-6.2-sol.md](gpt-6.2-sol.md). "You" is the scripted customer. Lines marked `tool` are the agent's tool calls and their outcome. Notes in italics come from the client, not the model.
 
 ## account
 

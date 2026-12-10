@@ -32,9 +32,11 @@ up on a clean machine.
   statements that disagreed.
 - **Fix:** the line was removed. The agent learns who the customer is from
   the tool's result and can call `get_customer`. Re-run, the model completed
-  all twelve with 68 model calls, down from 173
-  ([model-runs/](model-runs/README.md)). The other five models were not
-  re-run after the fix.
+  all twelve with 68 model calls, down from 173. The transcript of the
+  failing run is kept
+  ([gpt-6.2-sol-first-run.md](model-runs/transcripts/gpt-6.2-sol-first-run.md)).
+  All six models were run again on 10 December with the line gone
+  ([results](model-runs/README.md)).
 - **Lesson:** state that can change during a turn must not sit in text fixed
   for the turn. Passing on one provider's models says little about another's.
 
