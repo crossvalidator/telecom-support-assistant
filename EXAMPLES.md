@@ -16,7 +16,7 @@ payment.
 | Command | What you should see |
 |---|---|
 | `make demo j=account` | The assistant asks who the customer is, then answers "what plan am I on?" and "what bills do I have?" from their own data |
-| `make demo j=troubleshoot` | An answer to "my mobile data is not working" taken from the manual, with a link to each section used |
+| `make demo j=troubleshoot` | An answer to "my mobile data is not working" taken from the support manual, with a link to each section used |
 | `make demo j=payment` | Customer C1002 asks to pay. A payment request is sent for bill B1005, the customer approves, the provider is charged once, and the bill is Paid |
 
 ## Edge cases
@@ -112,7 +112,7 @@ what a restart does.
 | `tests/payments` | Creating a request, every refusal, retries, lookup after a lost answer, expiry |
 | `tests/failure` | The worker killed mid-charge and mid-turn, interrupts, work sent while the worker is down |
 | `tests/api` | Posting a message twice, the event stream resuming, bad requests |
-| `tests/knowledge` | Splitting the manual into sections, links, search |
+| `tests/knowledge` | Splitting the support manual into sections, links, search |
 | `tests/provider`, `tests/seed`, `tests/unit` | The mock provider, the data import, small pieces |
 
 To see the rows behind any example:

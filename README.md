@@ -13,16 +13,20 @@ through a simulated payment.
 
 ## Built with
 
-- **FastAPI:** the API and the event stream to the client.
-- **Pydantic AI:** the agent, its tools, and one interface to every model provider.
-- **DBOS:** durable workflows and queues, stored in Postgres.
-- **Postgres with pgvector:** all data, and search over the manual.
-- **Redis Streams:** live events from the worker to the client.
-- **Docker Compose:** everything runs with one command.
+- **[FastAPI](https://fastapi.tiangolo.com/):** the API and the event stream.
+- **[Pydantic AI](https://ai.pydantic.dev/):** the agent and its tools, on any model provider.
+- **[DBOS](https://docs.dbos.dev/):** durable workflows and queues, stored in Postgres.
+- **[Postgres](https://www.postgresql.org/) with [pgvector](https://github.com/pgvector/pgvector):** all data and the document embeddings.
+- **[Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/):** live events to the client.
+- **[Docker Compose](https://docs.docker.com/compose/):** everything runs with one command.
 
 ## Setup
 
 You need Docker, `make`, and an API key from Anthropic, OpenAI or OpenRouter.
+Built and tested on macOS; it should run the same on Linux.
+
+Each `make` command is a shortcut for a `docker compose` command; the
+[Makefile](Makefile) lists them.
 
 **1. Create your settings file.**
 
@@ -71,11 +75,11 @@ The three journeys:
 
 ```
 make demo j=account        # "What plan am I on?" then "what bills do I have?"
-make demo j=troubleshoot   # "My mobile data is not working", with references to the manual
+make demo j=troubleshoot   # "My mobile data is not working", with references to the support manual
 make demo j=payment        # customer C1002 pays overdue bill B1005
 ```
 
-Or type to the assistant yourself:
+Or chat with the assistant yourself:
 
 ```
 make chat
