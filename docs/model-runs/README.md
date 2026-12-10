@@ -18,7 +18,8 @@ each cell below can be checked against the conversation it came from.
 One rule has been removed since these runs. A reply that cited nothing after
 a search was then sent back to the model once. It fired in one of these
 conversations (Claude Haiku 5.5, shown as "reply discarded"). Such a reply is
-now accepted as it is.
+now accepted as it is. The `troubleshoot` demo has also gained a third
+customer line since these runs, so it no longer ends on a clarifying question.
 
 ## Results
 

@@ -64,7 +64,12 @@ PAY = "I'm C1002 and I want to pay my overdue bill"
 DEMOS: dict[str, list[tuple[str, str]]] = {
     # The three journeys of the assignment.
     "account": [("say", "What plan am I on?"), ("say", "My customer ID is C1001"), ("say", "And what bills do I have?")],
-    "troubleshoot": [("say", "My mobile data is not working"), ("say", "My phone number is 555-123-2002")],
+    # The third line is there because a real model may spend its second reply on a question of its own.
+    "troubleshoot": [
+        ("say", "My mobile data is not working"),
+        ("say", "My phone number is 555-123-2002"),
+        ("say", "I can see signal bars, and Airplane Mode is off."),
+    ],
     "payment": [("say", PAY), ("decide", "approve")],
     # Variations on the payment journey.
     "decline": [("say", PAY), ("decide", "decline")],
