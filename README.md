@@ -52,7 +52,7 @@ MODEL_AGENT=openrouter:qwen/qwen4-35b-a3b
 OPENROUTER_API_KEY=
 ```
 
-These are the smaller model from each provider. Running all twelve demos
+Each of these is the smaller model from its provider. Running all twelve demos
 costs about one cent in total on any one of them.
 
 The larger models `anthropic:claude-sonnet-5-5`, `openai:gpt-6.2-sol` and
@@ -67,7 +67,9 @@ make up
 ```
 
 The first build takes a few minutes and makes an image of about 540 MB. It
-includes a small embedding model, so search needs no key.
+includes a small embedding model,
+[bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5)
+(33 million parameters), so search needs no key.
 
 ## Run it
 
@@ -111,7 +113,7 @@ above works. It shows the system around the model, not a model's judgement.
 Not needed to review the submission: the
 [detailed design](docs/detailed-design.md), the
 [edits to the supplied policy](docs/policy-edits.md), the
-[real-model results](docs/model-runs/README.md), two
+[real-model results](docs/model-runs/README.md), the
 [bugs found and fixed](docs/bugfixes.md), and
 [future work](docs/future-work.md). The supplied data, policy and manual are in
 [data/](data/), unchanged.

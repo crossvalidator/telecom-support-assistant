@@ -71,7 +71,7 @@ the policy does not cover it.
 | **The customer is stored on the conversation**, and no tool takes a customer argument | The model cannot be talked into reading another customer's data | A customer cannot switch accounts within one conversation |
 | **Tools run one at a time** | A replay after a crash sees the same order of steps | Some speed when a model asks for two lookups at once |
 | **Tests use a scripted model** | Free, repeatable tests of the code around the model | They say nothing about a real model's judgement or timing |
-| **Search merges full-text and embeddings**, with a small local embedding model | Finds exact terms and paraphrases; no key or network needed | A larger embedding model may rank better; not yet compared |
+| **Search merges full-text and embeddings**, with a small local embedding model ([bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5), 33 million parameters) | Finds exact terms and paraphrases; no key or network needed | A larger embedding model may rank better; not yet compared |
 
 ## How failures and unfinished requests are handled
 
