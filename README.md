@@ -13,12 +13,12 @@ through a simulated payment.
 
 ## Built with
 
-- **[FastAPI](https://fastapi.tiangolo.com/):** the API and the event stream.
-- **[Pydantic AI](https://ai.pydantic.dev/):** the agent and its tools, on any model provider.
-- **[DBOS](https://docs.dbos.dev/):** durable workflows and queues, stored in Postgres.
-- **[Postgres](https://www.postgresql.org/) with [pgvector](https://github.com/pgvector/pgvector):** all data and the document embeddings.
-- **[Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/):** live events to the client.
-- **[Docker Compose](https://docs.docker.com/compose/):** everything runs with one command.
+- [FastAPI](https://fastapi.tiangolo.com/): the API and the event stream.
+- [Pydantic AI](https://ai.pydantic.dev/): the agent and its tools, on any model provider.
+- [DBOS](https://docs.dbos.dev/): durable workflows and queues, stored in Postgres.
+- [Postgres](https://www.postgresql.org/) with [pgvector](https://github.com/pgvector/pgvector): all data and the document embeddings.
+- [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/): live events to the client.
+- [Docker Compose](https://docs.docker.com/compose/): everything runs with one command.
 
 ## Setup
 

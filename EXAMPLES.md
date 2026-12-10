@@ -1,15 +1,17 @@
 # Examples and tests
 
-**Which model runs.** A demo scripts only the customer's side. The agent is
-played by the model set in `.env`, or by the scripted model if none is set.
-`make test` always uses the scripted model, whatever `.env` says.
+## Before you start
 
-The journeys and edge cases show the agent's behaviour, so they are worth
-running on a real model. The failure cases are about the system around the
-model, and behave the same on either.
+Start the system with `make up`. Run `make reset` between examples that
+involve a payment.
 
-Start with `make up`, and run `make reset` between examples that involve a
-payment.
+Each demo sends a fixed list of customer messages. The replies come from the
+model set in `.env`, or from the scripted model if no model is set. `make test`
+always uses the scripted model.
+
+The main journeys and edge cases show how the agent behaves, so run them with
+a real model. The failure cases test the system around the model and give the
+same result with either.
 
 ## The main journeys
 
@@ -32,27 +34,15 @@ payment.
 | `make demo j=transfer` | A plan change, which the assistant cannot make, is handed to a human agent |
 | `make demo j=interrupt` | The customer interrupts a reply and asks again |
 
-## Failure cases
+## Three failures to try yourself
 
-Each has an automated test. Three can also be tried by hand. The three by-hand
-cases were also run with Claude Haiku 5.5 and with gpt-6-luna as the agent,
-with the same results as on the scripted model.
+Each takes a few commands. All eleven failure cases, with the test that
+covers each, are listed in the next section.
 
-| Failure | What the system does | Test |
-|---|---|---|
-| The worker dies after the provider took the money | On restart it calls the provider again with the same key and gets the same charge back: charged once, bill Paid | `tests/failure/test_worker_crash.py` |
-| The provider charged but its answer never arrived | Retries with the same key; no second charge | `test_charged_but_the_answer_never_arrives` |
-| The provider cannot be reached at all | Retries, then parks the request for a person. The bill is left as Awaiting Payment | `test_the_provider_cannot_be_reached_at_all_so_a_person_decides` |
-| The customer approves twice, or approves and declines at once | One decision wins; charged at most once | `test_approving_twice_charges_once` |
-| The customer approves while the worker is down | The approval is kept and charged when the worker returns | `test_an_approval_given_while_the_worker_is_down_is_not_lost` |
-| A message is sent while the worker is down | Accepted at once, answered when the worker returns | `test_a_message_sent_while_the_worker_is_down_is_answered_when_it_returns` |
-| The worker dies in the middle of a turn | The turn resumes; a payment request it had started is not made twice | `test_worker_dies_mid_turn_after_starting_a_payment_request` |
-| The event stream drops | The client resumes with no gap and no repeat | `test_a_dropped_event_stream_resumes_with_no_gap_and_no_repeat` |
-| Nobody answers a payment request | It expires and the bill is Overdue again | `test_a_request_nobody_answers_expires` |
-| The model cites a section the search did not return | The reply is sent back to the model | `test_a_reply_citing_a_section_that_was_not_retrieved_is_sent_back` |
-| The model never finishes a turn | The turn is stopped at its limit and the customer is told | `test_a_turn_that_never_finishes_is_stopped_at_its_limit` |
+These three were run with the scripted model, with Claude Haiku 5.5 and with
+gpt-6-luna as the agent. The results were the same each time.
 
-### By hand: the worker dies in the middle of a charge
+### 1. The worker dies in the middle of a charge
 
 ```
 make reset
@@ -72,7 +62,7 @@ curl -s localhost:8021/admin/state
 The demo ends with the bill Paid. The provider's state shows two calls to
 `charges.create` and one charge.
 
-### By hand: the provider is unreachable
+### 2. The provider is unreachable
 
 ```
 make reset
@@ -86,7 +76,7 @@ After a little over two minutes of retries the request is parked as
 `needs_attention`, and the assistant says the payment could not be confirmed
 and not to pay again.
 
-### By hand: a message while the worker is down
+### 3. A message while the worker is down
 
 ```
 make kill-worker
@@ -95,6 +85,29 @@ make chat
 
 Type a message. It is accepted and nothing answers. Run `make start-worker`
 in a second terminal and the reply arrives.
+
+## All eleven failure cases
+
+`make test` runs every one. A number after a failure, such as (1), points to
+the steps above. To run a single test:
+
+```
+docker compose --profile test run --rm tests pytest -q -k test_approving_twice_charges_once
+```
+
+| Failure | What the system does | Test |
+|---|---|---|
+| The worker dies after the provider took the money (1) | On restart it calls the provider again with the same key and gets the same charge back: charged once, bill Paid | `tests/failure/test_worker_crash.py` |
+| The provider charged but its answer never arrived | Retries with the same key; no second charge | `test_charged_but_the_answer_never_arrives` |
+| The provider cannot be reached at all (2) | Retries, then parks the request for a person. The bill is left as Awaiting Payment | `test_the_provider_cannot_be_reached_at_all_so_a_person_decides` |
+| The customer approves twice, or approves and declines at once | One decision wins; charged at most once | `test_approving_twice_charges_once` |
+| The customer approves while the worker is down | The approval is kept and charged when the worker returns | `test_an_approval_given_while_the_worker_is_down_is_not_lost` |
+| A message is sent while the worker is down (3) | Accepted at once, answered when the worker returns | `test_a_message_sent_while_the_worker_is_down_is_answered_when_it_returns` |
+| The worker dies in the middle of a turn | The turn resumes; a payment request it had started is not made twice | `test_worker_dies_mid_turn_after_starting_a_payment_request` |
+| The event stream drops | The client resumes with no gap and no repeat | `test_a_dropped_event_stream_resumes_with_no_gap_and_no_repeat` |
+| Nobody answers a payment request | It expires and the bill is Overdue again | `test_a_request_nobody_answers_expires` |
+| The model cites a section the search did not return | The reply is sent back to the model | `test_a_reply_citing_a_section_that_was_not_retrieved_is_sent_back` |
+| The model never finishes a turn | The turn is stopped at its limit and the customer is told | `test_a_turn_that_never_finishes_is_stopped_at_its_limit` |
 
 ## Tests
 
