@@ -142,6 +142,13 @@ chunks whose text changed are embedded again.
 them by reciprocal rank fusion. If the embedding step fails, search returns
 the full-text ranking alone.
 
+The embedding ranking compares the query against every section: a full scan,
+with no vector index. That is deliberate at this size. The manual is 34
+sections, a full scan of them takes well under a millisecond, and it always
+returns the true closest matches. A vector index skips rows to go faster and
+is very slightly less accurate, which only pays off on a much larger table.
+The keyword side does have an index (GIN) on its text-search column.
+
 **References** are inline links to the exact section of the source document.
 The model writes only a marker; code turns it into the link and sends back a
 reply that cites a section the search did not return. A reply that cites

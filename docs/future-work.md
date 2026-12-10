@@ -29,6 +29,9 @@ What is not built. The limitations these come from are listed in
 - **The parent section's introduction** returned alongside a matching
   sub-section.
 - **The larger embedding model** compared against the small one.
+- **A vector index (HNSW)** once the corpus outgrows a full scan. Today the
+  embedding search compares the query against all 34 sections, which is
+  instant. With many more documents that would become slow.
 
 ## Engineering
 
