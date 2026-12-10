@@ -384,7 +384,7 @@ class Session:
         if scripted:
             self.you(scripted + (" with method 1" if scripted == "approve" else ""))
             return await self.decide(request, scripted, usable[0]["payment_method_id"] if scripted == "approve" else None)
-        answer = (await prompt(f"Approve with which method (1-{len(usable)}), [d]ecline, or [l]ater? ")).strip().lower()
+        answer = (await prompt(f"Approve with which method (1-{len(usable)}), \\[d]ecline, or \\[l]ater? ")).strip().lower()
         if answer in ("d", "decline"):
             await self.decide(request, "decline", None)
         elif answer.isdigit() and 1 <= int(answer) <= len(usable):
