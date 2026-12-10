@@ -117,6 +117,7 @@ class Session:
         self.held: Panel | None = None  # a payment request to draw once the tool call that made it is shown
         self.last = ""  # the kind of thing printed last: you, assistant, tool, note
         self.turns = 0  # customer messages shown so far
+        self.panelled: str | None = None  # the payment request whose panel was just drawn, so the prompt need not name it again
         self.deferred: str | None = None  # a payment request the customer left for later; not asked about again unless they type /pay
 
     # ------------------------------------------------------------ events
@@ -275,6 +276,7 @@ class Session:
             self.note(f"(handoff recorded: {data['reason']})")
         elif kind == "payment_request":
             request = data["request"]
+            self.panelled = request["request_id"]
             self.held = Panel(
                 f"Bill [bold]{request['bill_id']}[/bold]   amount [bold]${request['amount_cents'] / 100:,.2f}[/bold]\n"
                 f"Answer by {request['expires_at'][:16].replace('T', ' ')} UTC",
@@ -380,6 +382,9 @@ class Session:
     async def ask_decision(self, request: dict[str, Any], scripted: str | None = None) -> None:
         usable = [m for m in request["payment_methods"] if m["usable"]]
         self.start("methods")
+        if self.panelled != request["request_id"]:  # asked again later, or found on returning: say which bill and how much
+            console.print(f"  Payment request: bill [bold]{request['bill_id']}[/bold], [bold]${request['amount_cents'] / 100:,.2f}[/bold]")
+        self.panelled = None
         for number, method in enumerate(usable, start=1):
             console.print(f"  {number}. {method['method_type']} ending {method['account_number_last_4']} (expires {method['expiration_date']})")
         if scripted:
