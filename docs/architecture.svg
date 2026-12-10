@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 650" width="880" height="650" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Architecture: a terminal client talks to the API gateway; the gateway and the worker share a data layer of Postgres and Redis Streams and never call each other; the worker runs the agent turn workflow, which calls the model provider, and the payment workflow, which calls the payment provider and reports back by starting a new agent turn.">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3b4a47"/></marker></defs>
+<rect width="880" height="650" fill="#ffffff"/>
+<rect x="40" y="30" width="250" height="56" rx="8" fill="#f1f1ee" stroke="#3b4a47" stroke-width="1.5"/>
+<text x="165" y="63" font-size="15" font-weight="600" text-anchor="middle" fill="#1b2422">Terminal client</text>
+<rect x="350" y="30" width="205" height="56" rx="8" fill="#f1f1ee" stroke="#3b4a47" stroke-width="1.5"/>
+<text x="452" y="63" font-size="15" font-weight="600" text-anchor="middle" fill="#1b2422">Model provider</text>
+<rect x="635" y="30" width="185" height="56" rx="8" fill="#f1f1ee" stroke="#3b4a47" stroke-width="1.5"/>
+<text x="727" y="52" font-size="15" font-weight="600" text-anchor="middle" fill="#1b2422">Payment provider</text>
+<text x="727" y="72" font-size="12.5" font-weight="400" text-anchor="middle" fill="#3f4c49">mock, a separate process</text>
+<rect x="40" y="180" width="250" height="160" rx="8" fill="#e9f3f1" stroke="#3b4a47" stroke-width="1.5"/>
+<text x="165" y="227" font-size="15" font-weight="600" text-anchor="middle" fill="#1b2422">API gateway</text>
+<text x="165" y="248" font-size="12.5" font-weight="400" text-anchor="middle" fill="#3f4c49">FastAPI</text>
+<text x="165" y="266" font-size="12.5" font-weight="400" text-anchor="middle" fill="#3f4c49">accepts requests, relays events</text>
+<text x="165" y="286" font-size="12.5" font-weight="400" text-anchor="middle" fill="#3f4c49">never runs a workflow</text>
+<text x="165" y="303" font-size="12.5" font-weight="400" text-anchor="middle" fill="#3f4c49">or calls a model</text>
+<rect x="330" y="180" width="510" height="160" rx="8" fill="#e9f3f1" stroke="#3b4a47" stroke-width="1.5"/>
+<rect x="350" y="196" width="205" height="96" rx="8" fill="#ffffff" stroke="#3b4a47" stroke-width="1.2"/>
+<text x="452" y="221" font-size="15" font-weight="600" text-anchor="middle" fill="#1b2422">Agent turn workflow</text>
+<text x="452" y="240" font-size="12.5" font-weight="400" text-anchor="middle" fill="#3f4c49">Pydantic AI</text>
+<text x="452" y="260" font-size="12.5" font-weight="400" text-anchor="middle" fill="#3f4c49">each model call and tool call</text>
+<text x="452" y="277" font-size="12.5" font-weight="400" text-anchor="middle" fill="#3f4c49">is a saved step</text>
+<rect x="635" y="196" width="185" height="96" rx="8" fill="#ffffff" stroke="#3b4a47" stroke-width="1.2"/>
+<text x="727" y="228" font-size="15" font-weight="600" text-anchor="middle" fill="#1b2422">Payment workflow</text>
+<text x="727" y="249" font-size="12.5" font-weight="400" text-anchor="middle" fill="#3f4c49">check, charge once, verify</text>
+<text x="727" y="267" font-size="12.5" font-weight="400" text-anchor="middle" fill="#3f4c49">resumes after a crash</text>
+<line x1="555" y1="236" x2="635" y2="236" stroke="#3b4a47" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="595" y="228" font-size="12" font-weight="400" text-anchor="middle" fill="#3f4c49">starts</text>
+<line x1="635" y1="264" x2="555" y2="264" stroke="#3b4a47" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="595" y="281" font-size="12" font-weight="400" text-anchor="middle" fill="#3f4c49">reports back</text>
+<text x="585" y="322" font-size="15" font-weight="600" text-anchor="middle" fill="#1b2422">Worker: durable workflows (DBOS)</text>
+<line x1="165" y1="86" x2="165" y2="180" stroke="#3b4a47" stroke-width="1.6" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="177" y="130" font-size="12.5" font-weight="400" text-anchor="start" fill="#3f4c49">HTTP requests</text>
+<text x="177" y="147" font-size="12.5" font-weight="400" text-anchor="start" fill="#3f4c49">event stream back</text>
+<line x1="452" y1="196" x2="452" y2="86" stroke="#3b4a47" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="464" y="140" font-size="12.5" font-weight="400" text-anchor="start" fill="#3f4c49">model calls</text>
+<line x1="727" y1="196" x2="727" y2="86" stroke="#3b4a47" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="739" y="140" font-size="12.5" font-weight="400" text-anchor="start" fill="#3f4c49">charge, lookup</text>
+<line x1="165" y1="340" x2="165" y2="450" stroke="#3b4a47" stroke-width="1.6" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="177" y="382" font-size="12.5" font-weight="600" text-anchor="start" fill="#1b2422">Postgres</text>
+<text x="240" y="382" font-size="12.5" font-weight="400" text-anchor="start" fill="#3f4c49">enqueues jobs (DBOS client),</text>
+<text x="240" y="399" font-size="12.5" font-weight="400" text-anchor="start" fill="#3f4c49">writes rows</text>
+<text x="177" y="421" font-size="12.5" font-weight="600" text-anchor="start" fill="#1b2422">Redis</text>
+<text x="240" y="421" font-size="12.5" font-weight="400" text-anchor="start" fill="#3f4c49">reads live events</text>
+<line x1="585" y1="340" x2="585" y2="450" stroke="#3b4a47" stroke-width="1.6" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="597" y="382" font-size="12.5" font-weight="600" text-anchor="start" fill="#1b2422">Postgres</text>
+<text x="660" y="382" font-size="12.5" font-weight="400" text-anchor="start" fill="#3f4c49">picks up jobs,</text>
+<text x="660" y="399" font-size="12.5" font-weight="400" text-anchor="start" fill="#3f4c49">saves every step</text>
+<text x="597" y="421" font-size="12.5" font-weight="600" text-anchor="start" fill="#1b2422">Redis</text>
+<text x="660" y="421" font-size="12.5" font-weight="400" text-anchor="start" fill="#3f4c49">publishes live events</text>
+<rect x="40" y="450" width="800" height="180" rx="8" fill="#f6f1e4" stroke="#3b4a47" stroke-width="1.5"/>
+<text x="56" y="474" font-size="11.5" font-weight="600" text-anchor="start" fill="#6a5a2c">SHARED DATA LAYER</text>
+<rect x="56" y="486" width="470" height="128" rx="8" fill="#ffffff" stroke="#3b4a47" stroke-width="1.2"/>
+<text x="72" y="512" font-size="15" font-weight="600" text-anchor="start" fill="#1b2422">Postgres</text>
+<text x="72" y="536" font-size="12.5" fill="#3f4c49"><tspan font-weight="600" fill="#1b2422">telecom</tspan>  the provider's data: customers, lines, bills</text>
+<text x="72" y="556" font-size="12.5" fill="#3f4c49"><tspan font-weight="600" fill="#1b2422">support</tspan>  conversations, turns, payment requests, the manual</text>
+<text x="72" y="576" font-size="12.5" fill="#3f4c49"><tspan font-weight="600" fill="#1b2422">dbos</tspan>  job queues and saved workflow steps</text>
+<text x="72" y="598" font-size="11.5" font-weight="400" text-anchor="start" fill="#6b7774">three schemas in one database</text>
+<rect x="546" y="486" width="278" height="128" rx="8" fill="#ffffff" stroke="#3b4a47" stroke-width="1.2"/>
+<text x="562" y="512" font-size="15" font-weight="600" text-anchor="start" fill="#1b2422">Redis Streams</text>
+<text x="562" y="536" font-size="12.5" font-weight="400" text-anchor="start" fill="#3f4c49">live events per conversation</text>
+<text x="562" y="556" font-size="12.5" font-weight="400" text-anchor="start" fill="#3f4c49">re-readable from any point</text>
+<text x="562" y="598" font-size="11.5" font-weight="400" text-anchor="start" fill="#6b7774">never the only copy of anything</text>
+</svg>

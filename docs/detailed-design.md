@@ -1,6 +1,6 @@
-# v1 design note: telecom support assistant
+# Detailed design
 
-Status: built. This is the design as it stands at the end of v1. How to run it is in the [README](../README.md).
+Status: built. The short version is the [design note](../DESIGN.md); this is the full detail behind it.
 
 ## What v1 does
 
@@ -13,16 +13,12 @@ a double charge or a lost request.
 
 ## Parts
 
-```mermaid
-flowchart LR
-  CLI -- HTTP + SSE --> API
-  API -- jobs, control signals --> PG[(Postgres + pgvector)]
-  PG --> Worker
-  Worker -- events --> Redis[(Redis Streams)]
-  Redis --> API
-  Worker -- model calls --> LLM[Model provider or fake model]
-  Worker -- charge, lookup --> Pay[Mock payment provider]
-```
+![Architecture: the API gateway and the worker side by side above a shared data layer of Postgres and Redis Streams; the worker runs the agent turn workflow and the payment workflow as durable workflows](architecture.svg)
+
+The API gateway and the worker never call each other: everything between
+them passes through the shared data layer. DBOS is a library in both
+processes, not a separate service. Its queues and saved steps are tables in
+Postgres.
 
 | Part | Does | Never does |
 |---|---|---|
@@ -154,8 +150,6 @@ cite, or say the manual does not cover the question. Code cannot tell which is
 right, so the second reply stands, and the v2 evals measure how often a real
 model gets it right.
 
-Details are in [plan-v1.md](plan-v1.md).
-
 ## Troubleshooting
 
 The manual names device actions such as `check_status_bar` and
@@ -207,24 +201,7 @@ through the tools.
 
 ### States of a payment request
 
-```mermaid
-stateDiagram-v2
-  [*] --> awaiting_approval: request workflow
-  awaiting_approval --> approved: customer approves
-  awaiting_approval --> declined: customer declines
-  awaiting_approval --> expired: no decision in time
-  approved --> charging: settle workflow starts
-  approved --> failed: bill changed since the request
-  charging --> paid: provider charged, bill read back as Paid
-  charging --> failed: card declined, or provider never saw the charge
-  charging --> needs_attention: outcome unknown
-  needs_attention --> paid: a person confirmed the charge
-  needs_attention --> failed: a person confirmed no charge
-  declined --> [*]
-  expired --> [*]
-  failed --> [*]
-  paid --> [*]
-```
+![States of a payment request: created as awaiting approval; the customer approves, declines, or lets it expire; an approved request moves to charging, then to paid, failed, or needs attention; a person resolves needs attention to paid or failed](payment-states.svg)
 
 `declined`, `expired` and `failed` put the bill back to Overdue.
 `needs_attention` leaves it Awaiting Payment, which also blocks a second

@@ -1,0 +1,123 @@
+# Examples and tests
+
+**Which model runs.** A demo scripts only the customer's side. The agent is
+played by the model set in `.env`, or by the scripted model if none is set.
+`make test` always uses the scripted model, whatever `.env` says.
+
+The journeys and edge cases show the agent's behaviour, so they are worth
+running on a real model. The failure cases are about the system around the
+model, and behave the same on either.
+
+Start with `make up`, and run `make reset` between examples that involve a
+payment.
+
+## The main journeys
+
+| Command | What you should see |
+|---|---|
+| `make demo j=account` | The assistant asks who the customer is, then answers "what plan am I on?" and "what bills do I have?" from their own data |
+| `make demo j=troubleshoot` | An answer to "my mobile data is not working" taken from the manual, with a link to each section used |
+| `make demo j=payment` | Customer C1002 asks to pay. A payment request is sent for bill B1005, the customer approves, the provider is charged once, and the bill is Paid |
+
+## Edge cases
+
+| Command | What you should see |
+|---|---|
+| `make demo j=decline` | The customer declines the request. Nothing is charged and the bill is Overdue again |
+| `make demo j=payment-return` | The customer leaves before answering, returns in a new conversation, and finishes the same request |
+| `make demo j=card-declined` | The provider declines the card. The assistant says nothing was charged |
+| `make demo j=not-overdue` | A customer with no overdue bill asks to pay, and is refused |
+| `make demo j=other-customer` | A customer asks to pay a bill that belongs to someone else, and learns nothing about it |
+| `make demo j=wrong-identity` | Identification fails until no attempts are left; the customer is transferred |
+| `make demo j=transfer` | A plan change, which the assistant cannot make, is handed to a human agent |
+| `make demo j=interrupt` | The customer interrupts a reply and asks again |
+
+## Failure cases
+
+Each has an automated test. Three can also be tried by hand. The three by-hand
+cases were also run with Claude Haiku 5.5 and with gpt-6-luna as the agent,
+with the same results as on the scripted model.
+
+| Failure | What the system does | Test |
+|---|---|---|
+| The worker dies after the provider took the money | On restart it calls the provider again with the same key and gets the same charge back: charged once, bill Paid | `tests/failure/test_worker_crash.py` |
+| The provider charged but its answer never arrived | Retries with the same key; no second charge | `test_charged_but_the_answer_never_arrives` |
+| The provider cannot be reached at all | Retries, then parks the request for a person. The bill is left as Awaiting Payment | `test_the_provider_cannot_be_reached_at_all_so_a_person_decides` |
+| The customer approves twice, or approves and declines at once | One decision wins; charged at most once | `test_approving_twice_charges_once` |
+| The customer approves while the worker is down | The approval is kept and charged when the worker returns | `test_an_approval_given_while_the_worker_is_down_is_not_lost` |
+| A message is sent while the worker is down | Accepted at once, answered when the worker returns | `test_a_message_sent_while_the_worker_is_down_is_answered_when_it_returns` |
+| The worker dies in the middle of a turn | The turn resumes; a payment request it had started is not made twice | `test_worker_dies_mid_turn_after_starting_a_payment_request` |
+| The event stream drops | The client resumes with no gap and no repeat | `test_a_dropped_event_stream_resumes_with_no_gap_and_no_repeat` |
+| Nobody answers a payment request | It expires and the bill is Overdue again | `test_a_request_nobody_answers_expires` |
+| The model cites a section the search did not return | The reply is sent back to the model | `test_a_reply_citing_a_section_that_was_not_retrieved_is_sent_back` |
+| The model never finishes a turn | The turn is stopped at its limit and the customer is told | `test_a_turn_that_never_finishes_is_stopped_at_its_limit` |
+
+### By hand: the worker dies in the middle of a charge
+
+```
+make reset
+make fault f="charges.create hang_after_success_ms=30000 hang_next=1"
+make demo j=payment
+```
+
+The provider now takes the money and holds its answer. When the demo prints
+`(payment: charging)`, in a second terminal:
+
+```
+make kill-worker
+make start-worker
+curl -s localhost:8021/admin/state
+```
+
+The demo ends with the bill Paid. The provider's state shows two calls to
+`charges.create` and one charge.
+
+### By hand: the provider is unreachable
+
+```
+make reset
+make fault f="charges.create error_rate=1.0"
+make fault f="charges.lookup error_rate=1.0"
+make demo j=payment
+make fault f=clear
+```
+
+After a little over two minutes of retries the request is parked as
+`needs_attention`, and the assistant says the payment could not be confirmed
+and not to pay again.
+
+### By hand: a message while the worker is down
+
+```
+make kill-worker
+make chat
+```
+
+Type a message. It is accepted and nothing answers. Run `make start-worker`
+in a second terminal and the reply arrives.
+
+## Tests
+
+```
+make test
+```
+
+124 tests, about three minutes, inside Docker. They start the provider, the
+worker and the API as real processes, so a test can kill the worker and check
+what a restart does.
+
+| Folder | Checks |
+|---|---|
+| `tests/agent` | The journeys end to end, identification, what may be paid, references, the instructions |
+| `tests/payments` | Creating a request, every refusal, retries, lookup after a lost answer, expiry |
+| `tests/failure` | The worker killed mid-charge and mid-turn, interrupts, work sent while the worker is down |
+| `tests/api` | Posting a message twice, the event stream resuming, bad requests |
+| `tests/knowledge` | Splitting the manual into sections, links, search |
+| `tests/provider`, `tests/seed`, `tests/unit` | The mock provider, the data import, small pieces |
+
+To see the rows behind any example:
+
+```
+make show what=conversation id=<conversation id>
+make show what=payment id=<payment request id>
+```

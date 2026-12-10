@@ -1,8 +1,9 @@
 # Telecom support assistant
 
-An AI support assistant for a fictional telecom provider. The design is in
-[docs/design-v1.md](docs/design-v1.md) and the build plan in
-[docs/plan-v1.md](docs/plan-v1.md). Read both before changing code.
+An AI support assistant for a fictional telecom provider. The short design
+note is [DESIGN.md](DESIGN.md) and the full design is
+[docs/detailed-design.md](docs/detailed-design.md). Read both before changing
+code.
 
 ## Rules this code keeps
 

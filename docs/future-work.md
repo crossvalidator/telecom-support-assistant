@@ -1,0 +1,65 @@
+# Future work
+
+What is not built. The limitations these come from are listed in
+[DESIGN.md](../DESIGN.md).
+
+## Evaluation
+
+- **Scored, repeated runs of real models.** Today six models have been run
+  once on twelve conversations and read by hand. An eval would run each
+  conversation many times and score it in code where it can (was a payment
+  request sent, was the right bill named) and with a judge model where it
+  cannot.
+- **Cost per successful conversation** as the measure for choosing a model,
+  not price per token.
+- **A retrieval eval:** questions with the manual sections that should be
+  found, so a change to search is measured and not judged by feel.
+
+## Long conversations
+
+- **A cap on history, with a summary of older turns.** The summary must keep
+  who the customer is and any open payment request.
+- **The current time as a message, not in the instructions.** It is a fixed
+  setting today. With a real clock it would change the instructions on every
+  request and defeat prompt caching.
+
+## Retrieval
+
+- **A reranker** over the merged top results.
+- **The parent section's introduction** returned alongside a matching
+  sub-section.
+- **The larger embedding model** compared against the small one.
+
+## Engineering
+
+- **A migration tool** for the schema, and typed models (SQLAlchemy) in place
+  of one SQL file and plain queries.
+- **Redaction** of customer text in traces and events.
+- **Trimming** of the Redis streams.
+- **Load testing.** The design allows more API and worker processes; that
+  has not been measured.
+- **Interrupting a running tool.** An interrupt stops a reply within about a
+  quarter of a second, but a tool that has started finishes first.
+
+## Capabilities
+
+- **The four policy actions not offered:** lifting a suspension, refuelling
+  data, changing a plan, enabling roaming. Each is a tool plus a workflow
+  with its own checks, following the payment pattern.
+- **A handoff a person can pick up.** A transfer is recorded today; nothing
+  receives it.
+
+## Identity
+
+- **A login in place of the in-chat lookup.** The login fills the customer
+  field on the conversation that the identify tool fills today. The tools do
+  not change.
+- **Authentication on the API.** Today anyone with a conversation ID can read
+  it, and anyone with a payment request ID can answer it.
+
+## Interface
+
+- **A web frontend.** The API already streams events over SSE and resumes
+  after a drop, which is what a browser client needs.
+- **Markdown rendering in the terminal client.** Real models reply with
+  tables and bold text, which it prints raw.
