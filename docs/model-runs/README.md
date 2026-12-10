@@ -15,6 +15,11 @@ next version's work.
 Every transcript is in [transcripts/](transcripts/), one file per model, so
 each cell below can be checked against the conversation it came from.
 
+One rule has been removed since these runs. A reply that cited nothing after
+a search was then sent back to the model once. It fired in one of these
+conversations (Claude Haiku 5.5, shown as "reply discarded"). Such a reply is
+now accepted as it is.
+
 ## Results
 
 | Demo | Claude Haiku 5.5 | gpt-6-luna | qwen4-35b-a3b | Claude Sonnet 5.5 | gpt-6.2-sol | qwen3.8-2.4t-a95b |

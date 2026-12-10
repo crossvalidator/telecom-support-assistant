@@ -64,24 +64,18 @@ def references(text: str, sections: dict[str, dict[str, Any]]) -> list[dict[str,
     ]
 
 
-def problem(text: str, sections: dict[str, dict[str, Any]], *, searched: bool, first_try: bool) -> str | None:
+def problem(text: str, sections: dict[str, dict[str, Any]]) -> str | None:
     """What is wrong with a reply's references, as a message for the model, or ``None`` if nothing is.
 
-    * A marker for a section no search returned is always refused.
-    * A reply with no marker, in a turn that searched and found sections, is
-      sent back once. The model may then cite, or say the manual does not cover
-      the question; code cannot tell which is right, so the second reply stands.
+    A marker for a section no search returned is refused. A reply with no
+    marker is accepted: code cannot tell a forgotten reference from a reply
+    that rightly has none.
     """
     unknown = [ref for ref in markers(text) if ref not in sections]
     if unknown:
         return (
             f"These references were not returned by {SEARCH_TOOL}: {', '.join(unknown)}. "
             f"Cite only sections a search returned, using their marker exactly, for example [{next(iter(sections), 'S1')}]."
-        )
-    if searched and first_try and not markers(text):
-        return (
-            f"You searched the manual but cited nothing. After each statement taken from a section, put that section's "
-            f"marker, for example [{next(iter(sections), 'S1')}]. If no section answers the question, say that the manual does not cover it."
         )
     return None
 

@@ -152,10 +152,9 @@ The keyword side does have an index (GIN) on its text-search column.
 **References** are inline links to the exact section of the source document.
 The model writes only a marker; code turns it into the link and sends back a
 reply that cites a section the search did not return. A reply that cites
-nothing after a search found sections is sent back once: the model may then
-cite, or say the manual does not cover the question. Code cannot tell which is
-right, so the second reply stands. How often a real model gets it right is a
-question for scored evals, which are future work.
+nothing is accepted: code cannot tell a forgotten reference from a reply that
+rightly has none. How often a real model cites when it should is a question
+for scored evals, which are future work.
 
 ## Troubleshooting
 

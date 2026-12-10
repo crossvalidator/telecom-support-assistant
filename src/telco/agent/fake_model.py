@@ -18,7 +18,7 @@ Words that make it misbehave, for failure tests:
     drip       a long reply, one word at a time, taking FAKE_SLOW_SECONDS in all
     loop       it calls the same tool for ever
     badcite    its first reply cites a section no search returned
-    nocite     its first reply after a search cites nothing
+    nocite     its reply after a search cites nothing
 """
 
 from __future__ import annotations
@@ -258,7 +258,7 @@ async def manual(seen: Seen, asked: str) -> Out:
         yield "Restart the phone [S99"
         yield "9]."
         return
-    if "nocite" in lowered and not seen.rejected:
+    if "nocite" in lowered:
         yield "Restart the phone and try again."
         return
     yield "Here is what the support manual says. "

@@ -96,12 +96,12 @@ async def test_a_reply_citing_a_section_that_was_not_retrieved_is_sent_back(api,
     assert turn["usage"]["model_calls"] == 4
 
 
-async def test_a_reply_with_no_reference_after_a_search_is_sent_back_once(api, knowledge):
+async def test_a_reply_with_no_reference_after_a_search_is_accepted(api, knowledge):
     chat = await Chat.start(api)
     turn = await chat.say("I'm C1001. nocite: my mobile data is not working")
     found = await chat.events(turn["turn_id"])
-    assert [e["data"]["why"] for e in found if e["type"] == "step_reset"] == ["reply_sent_back"]
-    assert turn["reply"].count(MANUAL_URL) == 2 and shown_text(found) == turn["reply"]
+    assert "step_reset" not in types(found)
+    assert turn["references"] == [] and turn["reply"] == "Restart the phone and try again."
 
 
 async def test_a_question_the_manual_does_not_cover_gets_no_reference(api, knowledge):

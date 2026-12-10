@@ -105,6 +105,9 @@ the policy does not cover it.
   bill with a payment request waiting has the status Awaiting Payment, and
   some models then judge it by its due date. The request itself is handled
   correctly.
+- **A troubleshooting reply may omit its source.** The agent is asked to cite
+  the manual sections it uses, and a reference to a section the search did
+  not return is refused. Nothing forces a reference to be given.
 - **Long conversations are not capped or summarised.**
 - **Not load tested.**
 - **Traces and events hold what the customer said.** A production version

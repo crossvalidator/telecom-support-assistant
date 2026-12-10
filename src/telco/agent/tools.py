@@ -39,6 +39,12 @@ log = logging.getLogger("telco.agent.tools")
 # The policy's exact words for a transfer. Code sends them; the model does not write them.
 TRANSFER_MESSAGE = "YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON."
 
+# Returned with every search that found sections. Nothing in code forces a reference; this asks for one.
+CITE = (
+    "Cite each section you use by putting its marker after the statement it supports, for example [S12]. "
+    "If none of these sections answers the question, say the manual does not cover it."
+)
+
 NOT_IDENTIFIED = {
     "outcome": "not_identified",
     "message": "The customer has not been identified. Ask for a phone number, a customer ID, or a full name with date of birth, then call identify_customer.",
@@ -146,7 +152,10 @@ def search(conversation_id: str, query: str) -> dict[str, Any]:
     sections = [
         {key: hit[key] for key in ("ref", "chunk_id", "document", "heading_path", "url", "lines", "text")} for hit in found["results"]
     ]
-    return {"outcome": "found" if sections else "nothing_found", "results": sections}
+    if not sections:
+        return {"outcome": "nothing_found", "results": []}
+    # Said here, beside the sections, because this is where the model decides what to write next.
+    return {"outcome": "found", "results": sections, "message": CITE}
 
 
 @tool_step("customer_for_payment")

@@ -29,9 +29,8 @@ def test_text_that_only_looks_like_a_marker_is_passed_through():
 
 
 def test_what_is_wrong_with_a_reply():
-    assert "S7" in citations.problem("Do it [S7].", SECTIONS, searched=True, first_try=True)
-    assert "cited nothing" in citations.problem("Do it.", SECTIONS, searched=True, first_try=True)
-    # Sent back once only: the model may be right that nothing applies.
-    assert citations.problem("The manual does not cover that.", SECTIONS, searched=True, first_try=False) is None
-    assert citations.problem("Your plan is Basic.", {}, searched=False, first_try=True) is None
-    assert citations.problem("Do it [S12].", SECTIONS, searched=True, first_try=True) is None
+    assert "S7" in citations.problem("Do it [S7].", SECTIONS)
+    assert citations.problem("Do it [S12].", SECTIONS) is None
+    # A reply with no reference is accepted: it may rightly have none.
+    assert citations.problem("The manual does not cover that.", SECTIONS) is None
+    assert citations.problem("Your plan is Basic.", {}) is None

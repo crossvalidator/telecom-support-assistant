@@ -25,7 +25,9 @@ What is not built. The limitations these come from are listed in
 
 ## Retrieval
 
-- **A reranker** over the merged top results.
+- **A relevance floor or a reranker** over the merged top results. Today a
+  query that shares any word with the manual gets its top four sections
+  back, however weak the match. An off-topic question should get none.
 - **The parent section's introduction** returned alongside a matching
   sub-section.
 - **The larger embedding model** compared against the small one.

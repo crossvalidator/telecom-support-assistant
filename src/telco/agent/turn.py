@@ -281,18 +281,11 @@ async def check_references(ctx: RunContext[Deps], reply: str) -> str:
     """A reply may only cite sections a search returned. Otherwise it goes back to the model."""
     if ctx.tool_name:  # the transfer message, written by code
         return reply
-    searched = any(part.part_kind == "tool-return" and part.tool_name == citations.SEARCH_TOOL and part.content.get("results")
-                   for message in _this_turn(ctx) for part in message.parts)  # fmt: skip
-    wrong = citations.problem(reply, citations.sections_in(ctx.messages), searched=searched, first_try=ctx.retry == 0)
+    wrong = citations.problem(reply, citations.sections_in(ctx.messages))
     if wrong:
         log.warning("reply sent back to the model", extra={"why": wrong[:80]})
         raise ModelRetry(wrong)
     return reply
-
-
-def _this_turn(ctx: RunContext[Deps]) -> list[Any]:
-    """The messages of the run in progress: everything from the last message that came with the history."""
-    return [message for message in ctx.messages if getattr(message, "run_id", None) == ctx.run_id]
 
 
 # ---------------------------------------------------------------- workflow
