@@ -93,8 +93,17 @@ The manual is searched, not pasted in.
 | `transfer_to_human_agents` | records a handoff row and ends the turn with the policy's fixed message |
 
 Each tool does its work in one saved step. `transfer_to_human_agents` is the one tool
-that ends the turn: its return value is the reply, so the fixed message is
-written by code and the model cannot add to it or reword it.
+that ends the turn: its return value closes the reply, so the fixed message is
+written by code and the model cannot reword it. The message reaches the client
+with the handoff event, so it is shown even when the model wrote a sentence of
+its own before calling the tool.
+
+**The saved reply is what the customer was shown.** A model may write text,
+call a tool and then write more. Every piece is streamed, and the reply saved
+with the turn is all of them in order, separated by a blank line. That holds
+however the turn ends. A reply that was sent back for a wrong reference is
+left out, because the customer was told to disregard it. The model's own
+history is a separate record, kept for the model.
 
 Limits per turn: model calls, tool calls and wall-clock time. A turn that
 reaches one ends as `stopped`.

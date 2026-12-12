@@ -279,6 +279,10 @@ class Session:
             self.labelled = False
         elif kind == "handoff":
             self.note(f"(handoff recorded: {data['reason']})")
+            self.labelled = False  # the fixed transfer message is written by code: its own piece of the reply
+            self.speak(data["message"])
+            self.line()
+            self.labelled = False
         elif kind == "payment_request":
             request = data["request"]
             self.panelled = request["request_id"]

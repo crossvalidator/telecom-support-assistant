@@ -1,10 +1,14 @@
 """agent_turn: one turn of the conversation, as a DBOS workflow.
 
-A turn is one message in and one reply out:
+A turn is one message in, as many model calls and tool calls as the agent
+needs, and one reply recorded:
 
     begin_turn      queued -> running; load what was said before
     the agent       model calls and tool calls, each a saved step
     finish_turn     save the reply and the new messages; running -> completed
+
+The reply that is saved is everything the customer was shown during the turn:
+every piece of text the model wrote, in order, not only its last answer.
 
 Between turns nothing runs. A conversation can last for days as rows in
 Postgres, and any worker can run its next turn.
@@ -50,8 +54,10 @@ from pydantic_ai.messages import (
     ModelResponseRejectedEvent,
     PartDeltaEvent,
     PartStartEvent,
+    RetryFeedbackPart,
     TextPart,
     TextPartDelta,
+    ToolCallPart,
     UserPromptPart,
 )
 from pydantic_ai.models import StreamedResponse
@@ -306,7 +312,7 @@ async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
     history = ModelMessagesTypeAdapter.validate_python(started["history"])
     usage = RunUsage()
     ended: dict[str, Any] = {"status": "completed", "reason": None, "reply": None, "references": []}
-    said: str | None = None  # the reply, or as much of it as was written, with the model's own markers
+    closing: str | None = None  # a message written by code that ends the reply: the transfer message
     with capture_run_messages() as seen:
         try:
             result = await assistant.run(
@@ -316,11 +322,11 @@ async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
                 usage=usage,
                 usage_limits=UsageLimits(request_limit=settings.turn_max_model_calls, tool_calls_limit=settings.turn_max_tool_calls),
             )
-            said, seen = result.output, result.all_messages()
+            seen = result.all_messages()
+            closing = result.output if _transferred(seen[len(history) :]) else None
         except RunCancelled as stop:
             ended.update(status="cancelled", reason="cancel_requested")
             seen = stop.all_messages()
-            said = _cut_short(seen)
         except LimitReached as stop:
             ended.update(status="stopped", reason=stop.reason)
         except UsageLimitExceeded as stop:
@@ -330,10 +336,7 @@ async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
             ended.update(status="failed", reason="agent_error")
 
     new = _kept(job, seen[len(history) :], ended["status"])
-    if said:
-        sections = citations.sections_in(seen)
-        ended["reply"] = citations.render(said, sections)
-        ended["references"] = citations.references(said, sections)
+    ended["reply"], ended["references"] = _shown(seen, len(history), closing)
     ended["usage"] = {
         "model_calls": usage.requests, "tool_calls": usage.tool_calls, "input_tokens": usage.input_tokens,
         "output_tokens": usage.output_tokens, "cache_read_tokens": usage.cache_read_tokens,
@@ -342,12 +345,45 @@ async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
     return await finish_turn(job, ended, ModelMessagesTypeAdapter.dump_python(new, mode="json"))
 
 
-def _cut_short(messages: list[ModelMessage]) -> str | None:
-    """The text of a reply that was interrupted part-way, if the turn ended on one."""
-    last = messages[-1] if messages else None
-    if isinstance(last, ModelResponse) and (last.metadata or {}).get(INTERRUPTED):
-        return "".join(part.content for part in last.parts if isinstance(part, TextPart)) or None
-    return None
+def _shown(messages: list[ModelMessage], start: int, closing: str | None) -> tuple[str | None, list[dict[str, Any]]]:
+    """The turn's reply as the customer was shown it, and the sections it cites.
+
+    The turn's messages begin at ``start``. The reply is every piece of text
+    the model wrote in them, in order, with a blank line between pieces, and
+    then ``closing`` if the turn ended on a message written by code. This
+    holds for every way a turn can end: text shown before an interrupt, a
+    limit or a failure is saved too.
+
+    A reply that was sent back to the model is left out, because the customer
+    was told to disregard it. Each piece gets the links the live stream gave
+    it: those of the sections a search had returned before it was written.
+    """
+    sections: dict[str, dict[str, Any]] = {}
+    pieces: list[str] = []
+    cited: dict[str, dict[str, Any]] = {}
+    for at, message in enumerate(messages):
+        if at >= start and isinstance(message, ModelResponse) and not _sent_back(messages, at):
+            text = "".join(part.content for part in message.parts if isinstance(part, TextPart))
+            if text:
+                pieces.append(citations.render(text, sections))
+                for reference in citations.references(text, sections):
+                    cited.setdefault(reference["ref"], reference)
+        sections.update(citations.sections_in([message]))
+    if closing:
+        pieces.append(closing)
+    return "\n\n".join(pieces) or None, list(cited.values())
+
+
+def _sent_back(messages: list[ModelMessage], at: int) -> bool:
+    """Whether the answer at ``at`` was refused by ``check_references``: the next message tells the model why."""
+    following = messages[at + 1] if at + 1 < len(messages) else None
+    return isinstance(following, ModelRequest) and any(isinstance(part, RetryFeedbackPart) for part in following.parts)
+
+
+def _transferred(new: list[ModelMessage]) -> bool:
+    """Whether the model ended this turn by calling the transfer tool, whose fixed message is then the last thing said."""
+    name = transfer_to_human_agents.__name__
+    return any(isinstance(part, ToolCallPart) and part.tool_name == name for message in new if isinstance(message, ModelResponse) for part in message.parts)
 
 
 def _kept(job: dict[str, Any], new: list[ModelMessage], status: str) -> list[ModelMessage]:

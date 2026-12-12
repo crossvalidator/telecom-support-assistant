@@ -96,6 +96,43 @@ async def test_a_reply_citing_a_section_that_was_not_retrieved_is_sent_back(api,
     assert turn["usage"]["model_calls"] == 4
 
 
+async def test_text_written_before_a_tool_call_is_part_of_the_saved_reply(api, knowledge):
+    chat = await Chat.start(api)
+    turn = await chat.say("I'm C1001. narrate: my mobile data is not working")
+    found = await chat.events(turn["turn_id"])
+    # Two pieces were shown: the sentence written beside the search, and the answer after it.
+    assert turn["reply"].startswith("I'll check the support manual. \n\nHere is what the support manual says.")
+    assert turn["reply"].count(MANUAL_URL) == 2 and len(turn["references"]) == 2
+    assert shown_text(found) == turn["reply"]
+    # A client that returns to the conversation redraws from the saved turn, so it sees both pieces too.
+    assert (await chat.view())["turns"][-1]["reply"] == turn["reply"]
+
+
+async def test_a_reply_sent_back_does_not_take_earlier_text_with_it(api, knowledge):
+    chat = await Chat.start(api)
+    turn = await chat.say("I'm C1001. narrate badcite: my mobile data is not working")
+    found = await chat.events(turn["turn_id"])
+    assert [e["data"]["why"] for e in found if e["type"] == "step_reset"] == ["reply_sent_back"]
+    assert turn["reply"].startswith("I'll check the support manual. \n\n") and "S999" not in turn["reply"]
+    assert shown_text(found) == turn["reply"]
+
+
+async def test_a_transfer_after_the_models_own_words_shows_and_saves_the_fixed_message(api):
+    chat = await Chat.start(api)
+    turn = await chat.say("narrate: I want to talk to a human")
+    found = await chat.events(turn["turn_id"])
+    assert turn["status"] == "completed" and turn["reply"] == "I cannot do that here. \n\n" + TRANSFER_MESSAGE
+    assert shown_text(found) == turn["reply"]
+
+
+async def test_text_shown_before_a_turn_reaches_its_limit_is_saved(api):
+    chat = await Chat.start(api)
+    turn = await chat.say("narrate loop")
+    found = await chat.events(turn["turn_id"])
+    assert turn["status"] == "stopped" and turn["reply"].startswith("Checking the plans. \n\nChecking the plans. ")
+    assert shown_text(found) == turn["reply"]
+
+
 async def test_a_reply_with_no_reference_after_a_search_is_accepted(api, knowledge):
     chat = await Chat.start(api)
     turn = await chat.say("I'm C1001. nocite: my mobile data is not working")

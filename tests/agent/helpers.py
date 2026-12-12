@@ -83,14 +83,28 @@ def tool_calls(found: list[dict[str, Any]]) -> list[str]:
 
 
 def shown_text(found: list[dict[str, Any]]) -> str:
-    """The reply as a client shows it: streamed text, thrown away whenever a ``step_reset`` arrives."""
-    text = ""
+    """The turn's reply as a client shows it, to compare with the reply that was saved.
+
+    Streamed text is shown in pieces: a tool call ends one, and a blank line
+    separates them. A ``step_reset`` throws away the piece being written, not
+    the ones before it. The fixed transfer message arrives with the handoff.
+    """
+    pieces: list[str] = []
+    piece = ""
     for event in found:
-        if event["type"] == "step_reset":
-            text = ""
-        elif event["type"] == "model_text":
-            text += event["data"]["text"]
-    return text
+        if event["type"] == "model_text":
+            piece += event["data"]["text"]
+        elif event["type"] == "step_reset":
+            piece = ""
+        elif event["type"] in ("tool_call", "handoff"):
+            if piece:
+                pieces.append(piece)
+            piece = ""
+            if event["type"] == "handoff":
+                pieces.append(event["data"]["message"])
+    if piece:
+        pieces.append(piece)
+    return "\n\n".join(pieces)
 
 
 def payment_requests(customer_id: str) -> list[dict[str, Any]]:

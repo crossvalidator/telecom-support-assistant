@@ -19,6 +19,7 @@ Words that make it misbehave, for failure tests:
     loop       it calls the same tool for ever
     badcite    its first reply cites a section no search returned
     nocite     its reply after a search cites nothing
+    narrate    it writes a sentence and calls a tool in the same answer, as real models often do
 """
 
 from __future__ import annotations
@@ -150,6 +151,8 @@ async def agent(messages: list[ModelMessage], info: AgentInfo) -> Out:
             await asyncio.sleep(settings.fake_slow_seconds / len(words))
         return
     if "loop" in lowered:
+        if "narrate" in lowered:
+            yield "Checking the plans. "
         yield call("get_plans")
         return
 
@@ -165,6 +168,8 @@ async def agent(messages: list[ModelMessage], info: AgentInfo) -> Out:
 
     intent, asked = seen.intent()
     if intent == "human":
+        if "narrate" in lowered:
+            yield "I cannot do that here. "
         yield call("transfer_to_human_agents", reason=asked)
         return
 
@@ -248,6 +253,8 @@ async def profile(seen: Seen, asked: str) -> Out:
 async def manual(seen: Seen, asked: str) -> Out:
     found = seen.result("search_manual")
     if found is None:
+        if "narrate" in asked.lower():
+            yield "I'll check the support manual. "
         yield call("search_manual", query=re.sub(r"(?is)^.*?look up:?\s*", "", asked))
         return
     if not found["results"]:
