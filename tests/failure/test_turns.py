@@ -103,7 +103,13 @@ async def test_interrupt_while_the_model_says_nothing_stops_at_once(api):
     # The workflow ended normally, and the conversation carries on.
     assert workflow_row(posted["turn_id"])["status"] == "SUCCESS"
     assert "silent hello" in saved_messages(posted["turn_id"])
-    assert (await chat.say("hello"))["status"] == "completed"
+    # A turn that ended with no answer at all does not disturb the ones after it: each keeps its own
+    # message and its own reply.
+    for text in ("hello", "what plans are on offer?"):
+        after = await chat.say(text)
+        assert after["status"] == "completed" and after["reply"]
+        assert text in saved_messages(after["turn_id"])
+    assert "Basic Plan" in after["reply"]
 
 
 async def test_a_stop_request_whose_signal_was_lost_still_stops_the_turn(api):

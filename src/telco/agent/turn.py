@@ -439,7 +439,7 @@ async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
                 usage_limits=UsageLimits(request_limit=settings.turn_max_model_calls, tool_calls_limit=settings.turn_max_tool_calls),
             )
             seen = result.all_messages()
-            closing = result.output if _transferred(seen[len(history) :]) else None
+            closing = result.output if _transferred(seen[_own(seen, history) :]) else None
         except RunCancelled as stop:
             ended.update(status="cancelled", reason="cancel_requested")
             seen = stop.all_messages()
@@ -451,14 +451,28 @@ async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
             log.error("turn failed", extra={"error": f"{type(error).__name__}: {error}"}, exc_info=True)
             ended.update(status="failed", reason="agent_error")
 
-    new = _kept(job, seen[len(history) :], ended["status"])
-    ended["reply"], ended["references"] = _shown(seen, len(history), closing)
+    start = _own(seen, history)
+    new = _kept(job, seen[start:], ended["status"])
+    ended["reply"], ended["references"] = _shown(seen, start, closing)
     ended["usage"] = {
         "model_calls": usage.requests, "tool_calls": usage.tool_calls, "input_tokens": usage.input_tokens,
         "output_tokens": usage.output_tokens, "cache_read_tokens": usage.cache_read_tokens,
         "cache_write_tokens": usage.cache_write_tokens,
     }  # fmt: skip
     return await finish_turn(job, ended, ModelMessagesTypeAdapter.dump_python(new, mode="json"))
+
+
+def _own(seen: list[ModelMessage], history: list[ModelMessage]) -> int:
+    """Where this turn's own messages begin in ``seen``.
+
+    Not ``len(history)``: the library joins requests that follow one another
+    in a history, as they do after a turn that ended with no answer, so the
+    history can come back shorter than it went in. What tells the turn's
+    messages apart is the run they belong to: every message the library adds
+    carries this run's ID, and no earlier message does.
+    """
+    earlier = {message.run_id for message in history}
+    return next((at for at, message in enumerate(seen) if message.run_id is not None and message.run_id not in earlier), len(seen))
 
 
 def _shown(messages: list[ModelMessage], start: int, closing: str | None) -> tuple[str | None, list[dict[str, Any]]]:
