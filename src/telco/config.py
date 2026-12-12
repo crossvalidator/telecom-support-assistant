@@ -62,8 +62,8 @@ class Settings:
     turn_max_model_calls: int = 12
     turn_max_tool_calls: int = 12
     turn_max_seconds: float = 120.0
-    # While a reply is streaming, how often the turn looks for a request to stop.
-    cancel_poll_seconds: float = 0.25
+    # After losing the channel that carries stop signals, how long a worker waits before joining it again.
+    signals_rejoin_seconds: float = 1.0
     # Times a reply may be sent back to the model because its references did not check out.
     reply_max_retries: int = 2
     # Failed identification attempts allowed in one conversation.

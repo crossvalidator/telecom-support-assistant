@@ -135,6 +135,14 @@ def cancel_requested(turn_id: str) -> bool:
     return bool(row and row["cancel"])
 
 
+def cancel_requested_among(turn_ids: list[str]) -> list[str]:
+    """Those of these turns that have been asked to stop."""
+    if not turn_ids:
+        return []
+    rows = db.query("SELECT turn_id FROM support.turns WHERE turn_id = ANY(%s::uuid[]) AND cancel_requested_at IS NOT NULL", (turn_ids,))
+    return [str(row["turn_id"]) for row in rows]
+
+
 def history(conversation_id: str) -> list[Any]:
     """Every message the model has seen in this conversation, oldest first, as saved JSON."""
     rows = db.query(

@@ -13,7 +13,7 @@ from typing import Any
 from dbos import DBOSClient
 from opentelemetry import context as otel_context
 
-from . import conversations, db, jobs, telecom
+from . import conversations, db, jobs, signals, telecom
 from .config import Settings
 from .ids import child_id, new_id
 from .payments import states
@@ -105,16 +105,18 @@ class Control:
         return conversations.public_turn(turn), created
 
     async def cancel_turn(self, turn_id: str) -> dict[str, Any]:
-        """Ask a turn to stop. The one way to cancel: a timestamp on the turn's row.
+        """Ask a turn to stop. The one way to cancel: a timestamp on the turn's row, then a signal to the workers.
 
-        The running turn reads it before each model call and several times a
-        second while a reply is streaming. Asking twice changes nothing.
+        The row is the request. The signal makes the worker running the turn
+        act on it at once; without it the turn stops before its next model
+        call. Asking twice changes nothing.
         """
         turn = await asyncio.to_thread(conversations.request_cancel, turn_id)
         if turn is None:
             raise Refused(404, "not_found")
         if turn["status"] in conversations.ENDED:
             raise Refused(409, "already_ended", status=turn["status"])
+        await signals.send(signals.cancel_turn(turn_id=turn_id, conversation_id=str(turn["conversation_id"])))
         return conversations.public_turn(turn)
 
     # ---------------------------------------------------------------- payments

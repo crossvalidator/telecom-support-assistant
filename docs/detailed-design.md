@@ -40,10 +40,11 @@ Every message is plain data with a version field.
 | Job | `settle_payment` | payment request ID |
 | Event | turn start, text, tool call, tool result, step reset, payment request, payment progress, payment result, handoff, turn end | sequence number (the stream ID), conversation ID, workflow ID (the turn ID for a turn's events), step, attempt |
 | Control signal | payment decision | payment request ID, amount, `approve` or `decline`, payment method, the conversation the customer is in now |
-| Control signal | cancel turn | turn ID |
+| Control signal | cancel turn | turn ID, conversation ID |
 
-Jobs are defined in `jobs.py`, events in `events.py`, and the two control
-signals in `control.py`.
+Jobs are defined in `jobs.py` and events in `events.py`. The payment decision
+is defined in `control.py`. The cancel signal is defined in `signals.py`: it
+travels from the API to the workers on a Redis pub/sub channel.
 
 **The queue.** Jobs travel on DBOS queues, which are rows in Postgres; there
 is no separate broker. The API enqueues by writing a row and returns. Workers
@@ -114,11 +115,15 @@ The customer can interrupt the assistant at any moment (Ctrl+C in the CLI,
 `POST /turns/{id}/cancel` for any client). An interrupt stops the work; it
 does not erase it.
 
-- **The signal is a timestamp on the turn's row,** written once. Asking twice
+- **The request is a timestamp on the turn's row,** written once. Asking twice
   changes nothing.
-- **The turn looks for it in three places:** before every model call, about
-  four times a second while a reply is streaming, and once more when a model
-  answer is complete, so a tool the model has just asked for is not started.
+- **The worker is told at once.** After writing the row the API sends a
+  signal to every worker. The worker running the turn wakes it, and the turn
+  stops waiting on the model, also when the model has sent nothing yet.
+- **The row is still read, in case the signal was lost:** before every model
+  call, and once more when a model answer is complete, so a tool the model has
+  just asked for is not started. A worker that loses its connection to the
+  signal channel reads the rows of its running turns when it joins again.
 - **Mid-reply, the stream is ended where it is.** The model-call step saves
   the short answer with a mark instead of failing, so it is not retried and
   not paid for twice. After a crash the workflow reads the same marked answer
@@ -474,9 +479,8 @@ Each of these was taken knowingly.
   version would redact them.
 - The scripted model plays the journeys by keyword. It checks the code around
   the model, not a model's judgement; that needs scored evals on real models.
-- An interrupt is noticed within about a quarter of a second while a reply
-  streams, but a single tool that is already running finishes first. The tools
-  here take milliseconds.
+- An interrupt stops a model call at once, but a single tool that is already
+  running finishes first. The tools here take milliseconds.
 - Stopping a model's stream early leans on one internal of the model library.
   It is in one place (`Interruptible` in `agent/turn.py`) and covered by tests.
 - A failed identification may be counted twice if the worker dies inside that

@@ -1,9 +1,11 @@
 """Turns that are slow, cancelled, or cut off by a worker that dies."""
 
 import asyncio
+import time
 
 import pytest
 
+from telco import conversations, events
 from tests.agent.helpers import Chat, payment_requests, saved_messages, tool_calls, types
 from tests.payments.helpers import bill_status, step_names, workflow_row
 
@@ -79,12 +81,56 @@ async def test_interrupt_before_a_tool_runs_stops_the_tool(api):
     turn = await chat.turn(posted["turn_id"])
     assert (turn["status"], turn["reply"]) == ("cancelled", None)
     found = await chat.events(posted["turn_id"])
-    # The model had asked for a tool when it was interrupted. The tool was not run.
+    # The model was about to ask for a tool when it was interrupted. No tool was run.
     assert "tool_result" not in types(found) and "get_plans" not in step_names(posted["turn_id"])
     assert "what plans are on offer" in saved_messages(posted["turn_id"])
     # Asked again, it is answered: the unfinished tool call in the history does not get in the way.
     again = await chat.say("what plans are on offer?")
     assert again["status"] == "completed" and "Basic Plan" in again["reply"]
+
+
+async def test_interrupt_while_the_model_says_nothing_stops_at_once(api):
+    chat = await Chat.start(api)
+    posted = (await chat.post("silent hello")).json()  # the scripted model sends nothing for twenty seconds
+    await asyncio.sleep(0.5)
+    asked = time.monotonic()
+    assert (await api.post(f"/turns/{posted['turn_id']}/cancel")).status_code == 202
+
+    turn = await chat.turn(posted["turn_id"])
+    # The turn did not wait for the model: it was told to stop, and stopped.
+    assert time.monotonic() - asked < 5
+    assert (turn["status"], turn["reason"], turn["reply"]) == ("cancelled", "cancel_requested", None)
+    # The workflow ended normally, and the conversation carries on.
+    assert workflow_row(posted["turn_id"])["status"] == "SUCCESS"
+    assert "silent hello" in saved_messages(posted["turn_id"])
+    assert (await chat.say("hello"))["status"] == "completed"
+
+
+async def test_a_stop_request_whose_signal_was_lost_still_stops_the_turn(api):
+    chat = await Chat.start(api)
+    posted = (await chat.post("slow: what plans are on offer?")).json()
+    await asyncio.sleep(0.5)
+    # The request is written on the turn's row, as the API writes it, but no signal is sent.
+    await asyncio.to_thread(conversations.request_cancel, posted["turn_id"])
+
+    turn = await chat.turn(posted["turn_id"])
+    # The turn reads the row when the model's answer is complete: it stops there, and the tool it asked for is not run.
+    assert (turn["status"], turn["reply"]) == ("cancelled", None)
+    assert "tool_result" not in types(await chat.events(posted["turn_id"])) and "get_plans" not in step_names(posted["turn_id"])
+
+
+async def test_a_worker_that_lost_the_signal_channel_catches_up_when_it_joins_again(api):
+    chat = await Chat.start(api)
+    posted = (await chat.post("silent hello")).json()
+    await asyncio.sleep(0.5)
+    await asyncio.to_thread(conversations.request_cancel, posted["turn_id"])  # written, and no signal sent
+    asked = time.monotonic()
+    # Every worker's connection to the signal channel is dropped. On joining again each reads the rows of its turns.
+    await events.client().client_kill_filter(_type="pubsub")
+
+    turn = await chat.turn(posted["turn_id"])
+    assert time.monotonic() - asked < 8
+    assert (turn["status"], turn["reason"]) == ("cancelled", "cancel_requested")
 
 
 async def test_interrupt_of_a_turn_still_waiting_in_the_queue(api):

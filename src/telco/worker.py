@@ -33,7 +33,7 @@ async def main() -> None:
     traces = tracing.configure("worker", models=True)
     db.apply_schema()
     DBOS(config=dbos_config(settings))
-    from .agent import turn  # noqa: F401 - importing registers the workflows
+    from .agent import turn  # importing registers the workflows
     from .payments import workflows
 
     DBOS.listen_queues([PAYMENTS_QUEUE, TURNS_QUEUE])
@@ -47,6 +47,8 @@ async def main() -> None:
     await DBOS.apply_schedules_async(
         [{"schedule_name": "sweep-payment-requests", "workflow_fn": workflows.sweep_payment_requests, "schedule": settings.sweep_schedule}]
     )
+    # Told of a request to stop a turn, so a reply stops at once and not at the turn's next look at its row.
+    stops = asyncio.create_task(turn.watch_for_stops())
     log.info("worker ready", extra={"executor_id": settings.executor_id, "queues": [PAYMENTS_QUEUE, TURNS_QUEUE], "model": settings.model_agent, "traces": str(traces)})
     READY_FILE.touch()
 
@@ -56,6 +58,7 @@ async def main() -> None:
         loop.add_signal_handler(signum, stop.set)
     await stop.wait()
     log.info("worker stopping")
+    stops.cancel()
     DBOS.destroy()
     db.close()
 

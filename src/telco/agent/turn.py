@@ -18,9 +18,10 @@ answer is saved. A restarted worker runs this function again from the top and
 reads each saved answer back instead of calling the model or the tool again.
 
 Interrupting: the customer may stop a turn at any moment. The request is a
-timestamp on the turn's row. The turn reads it before every model call, and
-several times a second while a reply is streaming, and then stops. Nothing it
-had done is thrown away: the tool results, and the part of the reply already
+timestamp on the turn's row, and the worker is told of it by a signal. A
+reply that is streaming, or a model that has not answered yet, stops at once.
+The turn also reads the row before every model call, in case the signal was
+lost. Nothing it had done is thrown away: the tool results, and the part of the reply already
 written, stay in the conversation, followed by a note that the turn was
 interrupted. The next message carries on from there.
 
@@ -33,9 +34,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
-from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, AsyncIterable, AsyncIterator
 
 from dbos import DBOS
@@ -64,7 +65,7 @@ from pydantic_ai.models import StreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.usage import RunUsage, UsageLimits
 
-from .. import conversations, events
+from .. import conversations, events, signals
 from ..config import settings
 from ..observability import logs
 from . import citations, fake_model, instructions, statements
@@ -153,43 +154,154 @@ class Guard(AbstractCapability[Deps]):
         return response
 
 
-class Interruptible(WrapperModel):
-    """Any model, whose streamed answer stops when the turn is asked to stop.
+# The turns this process is running, each with the event that stops its reply. Private to the process:
+# the request to stop is on the turn's row, and this is only how a running reply is woken to act on it.
+_stops: dict[str, asyncio.Event] = {}
 
-    This runs inside the model-call step. Between pieces of the answer it
-    looks at the turn's row, at most every ``cancel_poll_seconds``. On a
-    request to stop it ends the stream there and marks the answer, so the step
-    saves a short answer instead of failing, and is not retried.
+
+async def watch_for_stops() -> None:
+    """Set a turn's stop event when the API signals that the turn was asked to stop. Runs for the worker's life."""
+
+    async def catch_up() -> None:
+        # Signals sent while this worker was off the channel are gone. The rows say what they said.
+        for turn_id in await asyncio.to_thread(conversations.cancel_requested_among, list(_stops)):
+            _stop(turn_id)
+
+    async for signal in signals.receive(joined=catch_up):
+        if signal["type"] == "cancel_turn":
+            _stop(signal["turn_id"])
+
+
+def _stop(turn_id: str) -> None:
+    stop = _stops.get(turn_id)  # absent when another worker has the turn, or none has started it yet
+    if stop is not None and not stop.is_set():
+        stop.set()
+        log.info("told to stop", extra={"turn_id": turn_id})
+
+
+class _Stopped(Exception):
+    """The turn was asked to stop while the block inside ``_unless`` was waiting."""
+
+
+@asynccontextmanager
+async def _unless(stop: asyncio.Event) -> AsyncIterator[None]:
+    """Run the block, but leave it with ``_Stopped`` the moment ``stop`` is set.
+
+    This is ``asyncio.timeout`` with an event in place of a deadline, and it
+    is built on it: the wait inside the block is interrupted where it is, in
+    this task, and nothing outside the block sees a cancellation.
+    """
+    if stop.is_set():
+        raise _Stopped
+    loop = asyncio.get_running_loop()
+    scope = asyncio.timeout(None)
+
+    def leave(waiter: asyncio.Future[Any]) -> None:
+        if not waiter.cancelled():
+            try:
+                scope.reschedule(loop.time())  # a deadline of "now"
+            except RuntimeError:  # the block ended in the same moment
+                pass
+
+    try:
+        async with scope:
+            waiter = asyncio.ensure_future(stop.wait())
+            waiter.add_done_callback(leave)
+            try:
+                yield
+            finally:
+                waiter.cancel()
+    except TimeoutError:
+        if not scope.expired():  # some other timeout, the model's own for example
+            raise
+        raise _Stopped from None
+
+
+@dataclass
+class Unanswered(StreamedResponse):
+    """The answer of a model that was stopped before it sent anything: empty, and marked as interrupted."""
+
+    _model_name: str
+    _timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+    def __post_init__(self) -> None:
+        self.metadata = {INTERRUPTED: True}
+
+    async def _get_event_iterator(self) -> AsyncIterator[Any]:
+        return
+        yield  # an async generator with nothing in it
+
+    @property
+    def model_name(self) -> str:
+        return self._model_name
+
+    @property
+    def provider_name(self) -> None:
+        return None
+
+    @property
+    def provider_url(self) -> None:
+        return None
+
+    @property
+    def timestamp(self) -> datetime:
+        return self._timestamp
+
+
+class Interruptible(WrapperModel):
+    """Any model, whose answer stops when the turn is asked to stop.
+
+    This runs inside the model-call step. Every wait on the model, for its
+    answer to begin and then for each piece of it, ends the moment the turn's
+    stop event is set, also when the model has sent nothing. The answer so
+    far is then marked as interrupted, so the step saves a short answer
+    instead of failing and is not retried.
     """
 
     @asynccontextmanager
     async def request_stream(self, messages: Any, model_settings: Any, model_request_parameters: Any, run_context: Any = None) -> AsyncIterator[StreamedResponse]:
         # The step runs in the workflow's task, so the turn ID bound for logging is the one in progress.
         turn_id = logs.bound().get("turn_id")
-        async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
-            if turn_id is not None:
-                pieces = stream._get_event_iterator  # the one place this file leans on the library's internals
+        stop = _stops.get(turn_id) if turn_id is not None else None
+        if stop is None:  # not a turn this process is running: nothing can ask it to stop
+            async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
+                yield stream
+            return
 
-                async def asked_to_stop() -> bool:
-                    if not await asyncio.to_thread(conversations.cancel_requested, turn_id):
-                        return False
-                    stream.metadata = {**(stream.metadata or {}), INTERRUPTED: True}
-                    log.info("model answer interrupted by the customer")
-                    return True
+        async with AsyncExitStack() as opened:
+            try:
+                async with _unless(stop):
+                    stream = await opened.enter_async_context(super().request_stream(messages, model_settings, model_request_parameters, run_context))
+            except _Stopped:
+                log.info("model interrupted by the customer before it answered")
+                yield Unanswered(model_request_parameters, self.model_name)
+                return
 
-                async def until_interrupted() -> AsyncIterator[Any]:
-                    checked = time.monotonic()
-                    async for event in pieces():
-                        yield event
-                        if time.monotonic() - checked >= settings.cancel_poll_seconds:
-                            checked = time.monotonic()
-                            if await asked_to_stop():
-                                return
-                    # Once more when the answer is complete: an answer that asks for a tool must not
-                    # start that tool after the customer said stop.
-                    await asked_to_stop()
+            pieces = stream._get_event_iterator  # the one place this file leans on the library's internals
 
-                stream._get_event_iterator = until_interrupted  # type: ignore[method-assign]
+            def interrupted() -> None:
+                stream.metadata = {**(stream.metadata or {}), INTERRUPTED: True}
+                log.info("model answer interrupted by the customer")
+
+            async def until_interrupted() -> AsyncIterator[Any]:
+                source = pieces().__aiter__()
+                while True:
+                    try:
+                        async with _unless(stop):
+                            event = await anext(source)
+                    except StopAsyncIteration:
+                        break
+                    except _Stopped:
+                        interrupted()
+                        return
+                    yield event
+                # The answer is complete. One last look, at the event and at the row itself: an answer that
+                # asks for a tool must not start that tool after the customer said stop, even if the signal
+                # was lost.
+                if stop.is_set() or await asyncio.to_thread(conversations.cancel_requested, turn_id):
+                    interrupted()
+
+            stream._get_event_iterator = until_interrupted  # type: ignore[method-assign]
             yield stream
 
 
@@ -301,10 +413,14 @@ async def check_references(ctx: RunContext[Deps], reply: str) -> str:
 async def agent_turn(job: dict[str, Any]) -> dict[str, Any]:
     """``job``: see ``jobs.agent_turn``. Returns the turn's status, reason, reply and references."""
     with logs.bind(conversation_id=job["conversation_id"], turn_id=job["turn_id"], workflow_id=DBOS.workflow_id):
-        started = await begin_turn(job)
-        if started["outcome"] != "started":
-            return started  # the turn does not exist or has already ended; nothing to do
-        return await _run(job, started)
+        _stops[job["turn_id"]] = asyncio.Event()  # before the first look at the row, so no request falls between the two
+        try:
+            started = await begin_turn(job)
+            if started["outcome"] != "started":
+                return started  # the turn does not exist or has already ended; nothing to do
+            return await _run(job, started)
+        finally:
+            _stops.pop(job["turn_id"], None)
 
 
 async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:

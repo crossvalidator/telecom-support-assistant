@@ -40,15 +40,24 @@ What is not built. The limitations these come from are listed in
 - **A deadline on a stalled model call.** A turn's time limit is checked
   between model calls. In the real-model runs a provider stopped answering
   mid-call, and the turn stayed running for minutes with the conversation's
-  next message waiting behind it.
+  next message waiting behind it. The customer can now interrupt such a call,
+  but nothing ends it on its own before the model's timeout.
 - **A migration tool** for the schema, and typed models (SQLAlchemy) in place
   of one SQL file and plain queries.
 - **Redaction** of customer text in traces and events.
 - **Trimming** of the Redis streams.
 - **Load testing.** The design allows more API and worker processes; that
   has not been measured.
-- **Interrupting a running tool.** An interrupt stops a reply within about a
-  quarter of a second, but a tool that has started finishes first.
+- **Fewer reads of Postgres per model call.** A running turn reads its row
+  twice per model call: before the call, for the time limit and a request to
+  stop, and when the answer is complete, so that a tool is not started after
+  a stop whose signal was lost. Each is one lookup by primary key. That is
+  nothing at this size, but with very many turns at once every operation per
+  model call counts. The second read could go if the stop signal were sent on
+  a channel that keeps its messages, such as a Redis Stream each worker reads
+  from where it left off.
+- **Interrupting a running tool.** An interrupt stops a model call at once,
+  but a tool that has started finishes first.
 
 ## Capabilities
 
