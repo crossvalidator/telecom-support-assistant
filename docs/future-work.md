@@ -49,6 +49,12 @@ What is not built. The limitations these come from are listed in
 - **Load testing.** The design allows more API and worker processes; that
   has not been measured. Nor has the size of the connection pool: ten per
   process is a starting point, not a measured figure.
+- **One connection per piece of work.** Opening a payment request holds a
+  connection for its transaction and, inside it, reads the customer's payment
+  methods on a second one. If every connection in the pool were held by such
+  a call at once, each would wait for the others until the pool's time limit.
+  It needs many requests opened in the same moment, but the read should use
+  the connection the transaction already holds.
 - **Fewer reads of Postgres per model call.** A running turn reads its row
   twice per model call: before the call, for the time limit and a request to
   stop, and when the answer is complete, so that a tool is not started after
