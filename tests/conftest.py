@@ -20,6 +20,8 @@ os.environ["PROVIDER_BASE_URL"] = f"http://127.0.0.1:{harness.free_port()}"
 # Short, so a test of "the provider hangs" takes a second, not five.
 os.environ.setdefault("PROVIDER_HTTP_TIMEOUT_SECONDS", "1.0")
 
+import asyncio  # noqa: E402
+
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 
@@ -29,17 +31,24 @@ def schema():
     """The tables exist. Created once for the whole test run."""
     from telco import db
 
-    db.apply_schema()
+    asyncio.run(db.apply_schema())  # on a short loop of its own: each test runs on a new one
+
+
+@pytest.fixture(autouse=True)
+async def database_pool():
+    """Each test runs on its own event loop, so it has its own pool of connections. Closed when the test ends."""
     yield
-    db.close()
+    from telco import db
+
+    await db.close()
 
 
 @pytest.fixture
-def seeded(schema):
+async def seeded(schema):
     """Every table back to its seed state before the test."""
     from telco import seed
 
-    seed.seed(reset=True)
+    await seed.seed(reset=True)
 
 
 @pytest.fixture(scope="session")
@@ -97,6 +106,13 @@ async def api(stack, seeded):
 @pytest.fixture(scope="session")
 def knowledge(schema):
     """The documents in data/docs.toml, chunked, embedded and stored. Done once for the whole test run."""
+    from telco import db
     from telco.knowledge import ingest
 
-    return ingest.ingest()
+    async def run() -> dict:
+        try:
+            return await ingest.ingest()
+        finally:
+            await db.close()
+
+    return asyncio.run(run())

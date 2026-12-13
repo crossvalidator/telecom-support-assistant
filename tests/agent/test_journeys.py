@@ -55,7 +55,7 @@ async def test_troubleshooting_answer_links_to_the_manual_sections_it_used(api, 
         assert reference["chunk_id"] in [section["chunk_id"] for section in returned]
         assert reference["lines"][0] < reference["lines"][1] and reference["text"]
     # The model's own words keep the markers; the links are made by code.
-    assert f"[{turn['references'][0]['ref']}]" in saved_messages(turn["turn_id"])
+    assert f"[{turn['references'][0]['ref']}]" in await saved_messages(turn["turn_id"])
 
 
 async def test_overdue_bill_is_paid_after_the_customer_approves(api, knowledge, provider):
@@ -69,8 +69,8 @@ async def test_overdue_bill_is_paid_after_the_customer_approves(api, knowledge, 
     request = next(e["data"]["request"] for e in found if e["type"] == "payment_request")
     assert (request["bill_id"], request["amount_cents"], request["status"]) == ("B1005", 42500, "awaiting_approval")
     # While the customer decides, nothing is running: the wait is rows.
-    assert bill_status() == "Awaiting Payment"
-    assert workflow_row(turn["turn_id"])["status"] == "SUCCESS" and workflow_row(request["request_id"])["status"] == "SUCCESS"
+    assert await bill_status() == "Awaiting Payment"
+    assert (await workflow_row(turn["turn_id"]))["status"] == "SUCCESS" and (await workflow_row(request["request_id"]))["status"] == "SUCCESS"
     assert (await chat.view())["open_payment_request"]["request_id"] == request["request_id"]
     assert (await provider_state(provider))["charges"] == []
 
@@ -84,10 +84,10 @@ async def test_overdue_bill_is_paid_after_the_customer_approves(api, knowledge, 
     assert told["status"] == "completed" and told["reply"] == "The payment of $425.00 went through. Bill B1005 is now paid."
     # The agent read the outcome from the database before saying so.
     assert tool_calls(await chat.events(told["turn_id"])) == ["get_payment_request"]
-    assert bill_status() == "Paid"
+    assert await bill_status() == "Paid"
     assert len((await provider_state(provider))["charges"]) == 1
     assert (await chat.view())["open_payment_request"] is None
-    assert [r["status"] for r in payment_requests("C1002")] == ["paid"]
+    assert [r["status"] for r in await payment_requests("C1002")] == ["paid"]
 
 
 async def test_customer_returns_in_a_later_conversation_and_finishes_the_payment(api, knowledge, provider):
@@ -100,12 +100,12 @@ async def test_customer_returns_in_a_later_conversation_and_finishes_the_payment
     turn = await later.say("This is C1002, I'd like to pay my bill")
     assert "B1005 already has a payment request waiting" in turn["reply"]
     assert (await later.view())["open_payment_request"]["request_id"] == request["request_id"]
-    assert len(payment_requests("C1002")) == 1
+    assert len(await payment_requests("C1002")) == 1
 
     assert (await later.decide(request)).status_code == 200
     # The outcome is reported in the conversation the customer is in now.
     told = await later.system_turn()
-    assert "Bill B1005 is now paid" in told["reply"] and bill_status() == "Paid"
+    assert "Bill B1005 is now paid" in told["reply"] and await bill_status() == "Paid"
     assert [t["origin"] for t in (await first.view())["turns"]] == ["customer"]
 
 
@@ -117,13 +117,13 @@ async def test_declined_request_charges_nothing_and_the_bill_stays_overdue(api, 
     assert (await chat.decide(request, decision="decline")).json()["status"] == "declined"
     told = await chat.system_turn(written_by_code=True)
     assert told["reply"] == "I can see you declined the payment request for bill B1005, so nothing was charged. What would you like to do instead?"
-    assert bill_status() == "Overdue" and (await provider_state(provider))["charges"] == []
+    assert await bill_status() == "Overdue" and (await provider_state(provider))["charges"] == []
     # No model call was spent on it, and the model's history holds what was said.
     assert [t["origin"] for t in (await chat.view())["turns"] if t["model"]] == ["customer"]
-    assert "declined the payment request" in saved_messages(told["turn_id"])
+    assert "declined the payment request" in await saved_messages(told["turn_id"])
     # The customer can carry on: the bill is overdue again, so a new request can be sent.
     again = await chat.say("OK, I want to pay my overdue bill after all")
-    assert "payment request for bill B1005" in again["reply"] and len(payment_requests("C1002")) == 2
+    assert "payment request for bill B1005" in again["reply"] and len(await payment_requests("C1002")) == 2
 
 
 async def test_card_declined_by_the_provider_is_reported_as_not_paid(api, knowledge, provider):
@@ -136,7 +136,7 @@ async def test_card_declined_by_the_provider_is_reported_as_not_paid(api, knowle
     told = await chat.system_turn()
     assert "declined by your payment provider" in told["reply"] and "is now paid" not in told["reply"]
     assert "Would you like me to send a new payment request?" in told["reply"]
-    assert bill_status() == "Overdue"
+    assert await bill_status() == "Overdue"
 
 
 async def test_a_payment_a_person_resolves_later_is_reported_to_the_customer(api, knowledge, provider):
@@ -148,7 +148,7 @@ async def test_a_payment_a_person_resolves_later_is_reported_to_the_customer(api
     request = (await chat.view())["open_payment_request"]
     await chat.decide(request)
     told = await chat.system_turn()
-    assert "could not confirm whether the payment went through" in told["reply"] and bill_status() == "Awaiting Payment"
+    assert "could not confirm whether the payment went through" in told["reply"] and await bill_status() == "Awaiting Payment"
 
     # A person checks with the provider and records that the charge did land.
     resolved = await api.post(f"/admin/payment-requests/{request['request_id']}/resolve", json={"outcome": "paid", "note": "seen in the provider's dashboard"})
@@ -158,4 +158,4 @@ async def test_a_payment_a_person_resolves_later_is_reported_to_the_customer(api
         if len(replies) == 2:
             break
         await asyncio.sleep(0.05)
-    assert "Bill B1005 is now paid" in replies[-1] and bill_status() == "Paid"
+    assert "Bill B1005 is now paid" in replies[-1] and await bill_status() == "Paid"

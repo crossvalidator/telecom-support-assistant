@@ -20,7 +20,7 @@ async def test_approve_over_http_pays_the_bill(api, control, provider):
     )
     assert (reply.status_code, reply.json()["status"]) == (200, "approved")
     assert (await settled(control, request_id))["status"] == "paid"
-    assert bill_status() == "Paid"
+    assert await bill_status() == "Paid"
     final = (await api.get(f"/payment-requests/{request_id}")).json()
     assert [h["to_status"] for h in final["history"]] == ["awaiting_approval", "approved", "charging", "paid"]
     assert [h["actor"] for h in final["history"]] == ["agent", "customer", "workflow", "workflow"]

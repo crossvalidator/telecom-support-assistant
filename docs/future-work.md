@@ -47,7 +47,8 @@ What is not built. The limitations these come from are listed in
 - **Redaction** of customer text in traces and events.
 - **Trimming** of the Redis streams.
 - **Load testing.** The design allows more API and worker processes; that
-  has not been measured.
+  has not been measured. Nor has the size of the connection pool: ten per
+  process is a starting point, not a measured figure.
 - **Fewer reads of Postgres per model call.** A running turn reads its row
   twice per model call: before the call, for the time limit and a request to
   stop, and when the answer is complete, so that a tool is not started after

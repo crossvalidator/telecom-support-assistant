@@ -10,7 +10,7 @@ from .helpers import C1002_AMOUNT, approve, bill_status, created, event_types, m
 
 
 async def test_a_request_nobody_answers_expires(control, provider):
-    conversation_id = new_conversation()
+    conversation_id = await new_conversation()
     request_id = await created(control, conversation_id=conversation_id, ttl_seconds=0.3)
     await asyncio.sleep(0.5)
 
@@ -20,8 +20,8 @@ async def test_a_request_nobody_answers_expires(control, provider):
 
     swept = await result(control, await control.sweep())
     assert swept["expired"] == [request_id]
-    assert (control.payment_request(request_id)["status"], bill_status()) == ("expired", "Overdue")
-    assert moves(control, request_id) == ["awaiting_approval", "expired"]
+    assert ((await control.payment_request(request_id))["status"], await bill_status()) == ("expired", "Overdue")
+    assert await moves(control, request_id) == ["awaiting_approval", "expired"]
     assert await event_types(conversation_id) == ["payment_request", "payment_result"]
     with pytest.raises(Refused, match="not_awaiting_approval"):
         await approve(control, request_id)
@@ -34,14 +34,14 @@ async def test_the_sweep_leaves_a_request_that_still_has_time(control):
     request_id = await created(control)
     swept = await result(control, await control.sweep())
     assert swept == {"expired": [], "stranded": []}
-    assert control.payment_request(request_id)["status"] == "awaiting_approval"
+    assert (await control.payment_request(request_id))["status"] == "awaiting_approval"
 
 
 async def test_an_approval_whose_job_was_never_enqueued_is_picked_up(control, provider):
     """As if the API died between recording the approval and enqueuing the job."""
     request_id = await created(control)
-    await asyncio.to_thread(control._decide, request_id, "approve", C1002_AMOUNT, "C1002-PM1")
-    assert control.payment_request(request_id)["status"] == "approved"
+    await control._decide(request_id, "approve", C1002_AMOUNT, "C1002-PM1")
+    assert (await control.payment_request(request_id))["status"] == "approved"
     await asyncio.sleep(1.2)  # longer than STRANDED_AFTER_SECONDS in the test worker
 
     swept = await result(control, await control.sweep())

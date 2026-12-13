@@ -36,5 +36,7 @@ packages = ["src/telco"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# A call to an async function that was never awaited does nothing and says nothing. Python warns of it; here that fails the test.
+filterwarnings = ["error:coroutine .* was never awaited:RuntimeWarning", "error::pytest.PytestUnraisableExceptionWarning"]
 # A test stuck for two minutes fails with a stack trace instead of hanging the run.
 timeout = 120

@@ -23,7 +23,7 @@ def automated(text: str) -> str:
     return f"{MARKER} {text}"
 
 
-def record(*, turn_id: str, conversation_id: str, key: str, happened: str, said: str) -> bool:
+async def record(*, turn_id: str, conversation_id: str, key: str, happened: str, said: str) -> bool:
     """Save a message code wrote to the customer, as a finished turn. Returns False if it was already saved.
 
     The model's history gets both halves: what happened, as an automated
@@ -33,6 +33,6 @@ def record(*, turn_id: str, conversation_id: str, key: str, happened: str, said:
     messages = ModelMessagesTypeAdapter.dump_python(
         [ModelRequest(parts=[UserPromptPart(automated(happened))]), ModelResponse(parts=[TextPart(said)])], mode="json"
     )
-    return conversations.record_statement(
+    return await conversations.record_statement(
         turn_id=turn_id, conversation_id=conversation_id, idempotency_key=key, text=automated(happened), reply=said, messages=messages
     )

@@ -31,7 +31,7 @@ async def main() -> None:
     READY_FILE.unlink(missing_ok=True)  # a restarted container must not look ready before it is
     logs.configure("worker")
     traces = tracing.configure("worker", models=True)
-    db.apply_schema()
+    await db.apply_schema()
     DBOS(config=dbos_config(settings))
     from .agent import turn  # importing registers the workflows
     from .payments import workflows
@@ -60,7 +60,7 @@ async def main() -> None:
     log.info("worker stopping")
     stops.cancel()
     DBOS.destroy()
-    db.close()
+    await db.close()
 
 
 if __name__ == "__main__":

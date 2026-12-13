@@ -25,10 +25,10 @@ async def test_worker_dies_after_the_provider_charged(control, provider, workers
     # What Postgres knows at this moment: the request is "charging", the workflow is
     # still PENDING, and there is no saved result for the charge step. Nobody recorded that it happened.
     settle = child_id(request_id, "settle")
-    assert control.payment_request(request_id)["status"] == "charging"
-    assert bill_status() == "Awaiting Payment"
-    assert workflow_row(settle)["status"] == "PENDING"
-    assert "begin_charge" in step_names(settle) and "charge" not in step_names(settle)
+    assert (await control.payment_request(request_id))["status"] == "charging"
+    assert await bill_status() == "Awaiting Payment"
+    assert (await workflow_row(settle))["status"] == "PENDING"
+    assert "begin_charge" in await step_names(settle) and "charge" not in await step_names(settle)
 
     # Restart with the same executor ID. Nothing tells it about the request; it finds the row itself.
     workers.restart()
@@ -38,8 +38,8 @@ async def test_worker_dies_after_the_provider_charged(control, provider, workers
     state = await provider_state(provider)
     # The charge was called twice with the same key and made once.
     assert (state["calls"]["charges.create"], len(state["charges"])) == (2, 1)
-    assert workflow_row(settle) == {"status": "SUCCESS", "recovery_attempts": 2}
-    assert moves(control, request_id) == ["awaiting_approval", "approved", "charging", "paid"]
+    assert await workflow_row(settle) == {"status": "SUCCESS", "recovery_attempts": 2}
+    assert await moves(control, request_id) == ["awaiting_approval", "approved", "charging", "paid"]
 
 
 async def test_an_approval_given_while_the_worker_is_down_is_not_lost(control, provider, workers):
@@ -50,7 +50,7 @@ async def test_an_approval_given_while_the_worker_is_down_is_not_lost(control, p
     approved = await approve(control, request_id)
     assert approved["status"] == "approved"
     await asyncio.sleep(0.5)
-    assert control.payment_request(request_id)["status"] == "approved"
+    assert (await control.payment_request(request_id))["status"] == "approved"
     assert (await provider_state(provider))["charges"] == []
 
     workers.restart()

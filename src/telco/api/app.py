@@ -28,12 +28,12 @@ log = logging.getLogger("telco.api")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    db.apply_schema()
+    await db.apply_schema()
     app.state.control = Control(settings)
     log.info("api ready")
     yield
     app.state.control.close()
-    db.close()
+    await db.close()
 
 
 logs.configure("api")
@@ -74,7 +74,7 @@ async def create_conversation(request: Request) -> dict:
 @app.get("/conversations/{conversation_id}")
 async def get_conversation(request: Request, conversation_id: str) -> dict:
     """The conversation, every turn with its status and reply, and the payment request waiting on the customer."""
-    found = await asyncio.to_thread(control(request).conversation, conversation_id)
+    found = await control(request).conversation(conversation_id)
     if found is None:
         raise HTTPException(404, detail={"error": "not_found"})
     # Where the event stream stands now: a client that has shown these turns listens from here.
@@ -111,7 +111,7 @@ async def conversation_events(
     continues from exactly the next event: nothing is missed and nothing is
     repeated. ``?after=`` does the same for clients that cannot set headers.
     """
-    if await asyncio.to_thread(control(request).conversation, conversation_id) is None:
+    if await control(request).conversation(conversation_id) is None:
         raise HTTPException(404, detail={"error": "not_found"})
     cursor = last_event_id or after or "0"
     if cursor != "0" and not STREAM_ID.match(cursor):
@@ -143,7 +143,7 @@ async def conversation_events(
 
 @app.get("/turns/{turn_id}")
 async def get_turn(request: Request, turn_id: str) -> dict:
-    found = await asyncio.to_thread(control(request).turn, turn_id)
+    found = await control(request).turn(turn_id)
     if found is None:
         raise HTTPException(404, detail={"error": "not_found"})
     return found
@@ -167,7 +167,7 @@ async def cancel_turn(request: Request, turn_id: str) -> dict:
 @app.get("/payment-requests/{request_id}")
 async def get_payment_request(request: Request, request_id: str) -> dict:
     """The request, the bill's status, the methods the customer may pay with, and every state change so far."""
-    found = await asyncio.to_thread(control(request).payment_request, request_id)
+    found = await control(request).payment_request(request_id)
     if found is None:
         raise HTTPException(404, detail={"error": "not_found"})
     return found

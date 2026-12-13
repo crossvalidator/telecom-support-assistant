@@ -27,8 +27,8 @@ code.
 - **The customer comes from the conversation row, never from the model.**
 - **Business rules read `clock.scenario_now()`;** operational timestamps use
   real time.
-- **Nothing blocks the event loop.** Database calls and embeddings run in a
-  thread.
+- **Nothing blocks the event loop.** Database calls are async. Embeddings are
+  CPU work and run in a thread.
 
 ## Working rules
 

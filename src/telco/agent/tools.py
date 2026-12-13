@@ -17,7 +17,6 @@ tools are never mixed together.
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import logging
 from dataclasses import dataclass
@@ -64,18 +63,18 @@ class Deps:
     turn_id: str
 
 
-def tool_step(name: str) -> Callable[[Callable[..., dict[str, Any]]], Callable[..., Awaitable[dict[str, Any]]]]:
-    """Make a blocking function a step: run in a thread, saved by DBOS, retried a few times if the database blips.
+def tool_step(name: str) -> Callable[[Callable[..., Awaitable[dict[str, Any]]]], Callable[..., Awaitable[dict[str, Any]]]]:
+    """Make a function a step: saved by DBOS, and retried a few times if the database blips.
 
     Every function wrapped here is safe to run twice.
     """
 
-    def decorate(fn: Callable[..., dict[str, Any]]) -> Callable[..., Awaitable[dict[str, Any]]]:
+    def decorate(fn: Callable[..., Awaitable[dict[str, Any]]]) -> Callable[..., Awaitable[dict[str, Any]]]:
         @DBOS.step(name=name, retries_allowed=True, max_attempts=3, interval_seconds=0.2, backoff_rate=2.0)
         @functools.wraps(fn)
         async def step(*args: Any) -> dict[str, Any]:
             with logs.bind(step=name, attempt=events.current_attempt()):
-                result = await asyncio.to_thread(fn, *args)
+                result = await fn(*args)
                 log.info("tool step", extra={"outcome": result.get("outcome")})
                 return result
 
@@ -88,67 +87,67 @@ def tool_step(name: str) -> Callable[[Callable[..., dict[str, Any]]], Callable[.
 
 
 @tool_step("identify_customer")
-def identify(conversation_id: str, given: dict[str, str | None]) -> dict[str, Any]:
-    conversation = conversations.get(conversation_id)
+async def identify(conversation_id: str, given: dict[str, str | None]) -> dict[str, Any]:
+    conversation = await conversations.get(conversation_id)
     if conversation["customer_id"]:
         # A conversation never changes customer, whatever is asked later.
         return {"outcome": "already_identified", "customer_id": conversation["customer_id"]}
     if conversation["identify_failures"] >= settings.identify_max_failures:
         return {"outcome": "too_many_attempts", "message": "Identification is closed for this conversation. Transfer to a human agent."}
-    found = telecom.find_customer(**given)
+    found = await telecom.find_customer(**given)
     if found is None:
         # If this step is cut off and run again the failure is counted twice. That errs on the safe side.
-        failures = conversations.count_identify_failure(conversation_id)
+        failures = await conversations.count_identify_failure(conversation_id)
         return {
             "outcome": "not_found",
             "attempts_left": max(0, settings.identify_max_failures - failures),
             "message": "No single customer matches. A phone number, a customer ID, or a full name with date of birth (YYYY-MM-DD) is needed.",
         }
-    customer_id = conversations.bind_customer(conversation_id, found)
-    profile = telecom.customer(customer_id)
+    customer_id = await conversations.bind_customer(conversation_id, found)
+    profile = await telecom.customer(customer_id)
     return {"outcome": "identified", "customer_id": customer_id, "full_name": profile["full_name"]}
 
 
 @tool_step("get_customer")
-def read_customer(conversation_id: str) -> dict[str, Any]:
-    customer_id = conversations.customer_of(conversation_id)
-    return {"outcome": "found", "customer": telecom.customer(customer_id)} if customer_id else NOT_IDENTIFIED
+async def read_customer(conversation_id: str) -> dict[str, Any]:
+    customer_id = await conversations.customer_of(conversation_id)
+    return {"outcome": "found", "customer": await telecom.customer(customer_id)} if customer_id else NOT_IDENTIFIED
 
 
 @tool_step("get_lines")
-def read_lines(conversation_id: str) -> dict[str, Any]:
-    customer_id = conversations.customer_of(conversation_id)
-    return {"outcome": "found", "lines": telecom.lines(customer_id)} if customer_id else NOT_IDENTIFIED
+async def read_lines(conversation_id: str) -> dict[str, Any]:
+    customer_id = await conversations.customer_of(conversation_id)
+    return {"outcome": "found", "lines": await telecom.lines(customer_id)} if customer_id else NOT_IDENTIFIED
 
 
 @tool_step("get_bills")
-def read_bills(conversation_id: str) -> dict[str, Any]:
-    customer_id = conversations.customer_of(conversation_id)
-    return {"outcome": "found", "bills": telecom.bills(customer_id)} if customer_id else NOT_IDENTIFIED
+async def read_bills(conversation_id: str) -> dict[str, Any]:
+    customer_id = await conversations.customer_of(conversation_id)
+    return {"outcome": "found", "bills": await telecom.bills(customer_id)} if customer_id else NOT_IDENTIFIED
 
 
 @tool_step("get_plans")
-def read_plans() -> dict[str, Any]:
-    return {"outcome": "found", "plans": telecom.plans()}
+async def read_plans() -> dict[str, Any]:
+    return {"outcome": "found", "plans": await telecom.plans()}
 
 
 @tool_step("get_payment_request")
-def read_payment_request(conversation_id: str) -> dict[str, Any]:
-    customer_id = conversations.customer_of(conversation_id)
+async def read_payment_request(conversation_id: str) -> dict[str, Any]:
+    customer_id = await conversations.customer_of(conversation_id)
     if not customer_id:
         return NOT_IDENTIFIED
-    request = states.latest_request(customer_id)
+    request = await states.latest_request(customer_id)
     if request is None:
         return {"outcome": "none", "message": "This customer has never had a payment request."}
-    return {"outcome": "found", "open": request["status"] in states.OPEN, "request": for_model(summary(request))}
+    return {"outcome": "found", "open": request["status"] in states.OPEN, "request": for_model(await summary(request))}
 
 
 @tool_step("search_manual")
-def search(conversation_id: str, query: str) -> dict[str, Any]:
+async def search(conversation_id: str, query: str) -> dict[str, Any]:
     # The policy: technical support starts with identifying the customer.
-    if not conversations.customer_of(conversation_id):
+    if not await conversations.customer_of(conversation_id):
         return NOT_IDENTIFIED
-    found = retrieval.search_sync(query)
+    found = await retrieval.search(query)
     sections = [
         {key: hit[key] for key in ("ref", "chunk_id", "document", "heading_path", "url", "lines", "text")} for hit in found["results"]
     ]
@@ -159,22 +158,18 @@ def search(conversation_id: str, query: str) -> dict[str, Any]:
 
 
 @tool_step("customer_for_payment")
-def customer_for_payment(conversation_id: str) -> dict[str, Any]:
-    return {"outcome": "found", "customer_id": conversations.customer_of(conversation_id)}
+async def customer_for_payment(conversation_id: str) -> dict[str, Any]:
+    return {"outcome": "found", "customer_id": await conversations.customer_of(conversation_id)}
 
 
 @DBOS.step(name="transfer_to_human_agents", retries_allowed=True, max_attempts=3, interval_seconds=0.2)
 async def record_transfer(conversation_id: str, turn_id: str, reason: str) -> dict[str, Any]:
     handoff_id = child_id(turn_id, "handoff")  # one handoff per turn, however many times this runs
 
-    def write() -> str | None:
-        customer_id = conversations.customer_of(conversation_id)
-        conversations.record_handoff(
-            handoff_id=handoff_id, conversation_id=conversation_id, turn_id=turn_id, customer_id=customer_id, reason=reason
-        )
-        return customer_id
-
-    customer_id = await asyncio.to_thread(write)
+    customer_id = await conversations.customer_of(conversation_id)
+    await conversations.record_handoff(
+        handoff_id=handoff_id, conversation_id=conversation_id, turn_id=turn_id, customer_id=customer_id, reason=reason
+    )
     log.info("transferred to a human", extra={"handoff_id": handoff_id, "customer_id": customer_id})
     await events.from_step(conversation_id, "handoff", {"handoff_id": handoff_id, "reason": reason, "message": TRANSFER_MESSAGE})
     return {"outcome": "transferred", "handoff_id": handoff_id}

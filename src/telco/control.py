@@ -7,7 +7,6 @@ queue by accident.
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 from dbos import DBOSClient
@@ -45,29 +44,29 @@ class Control:
 
     async def create_conversation(self) -> dict[str, Any]:
         conversation_id = new_id()
-        await asyncio.to_thread(conversations.create, conversation_id)
-        return await asyncio.to_thread(self.conversation, conversation_id)
+        await conversations.create(conversation_id)
+        return await self.conversation(conversation_id)
 
-    def conversation(self, conversation_id: str) -> dict[str, Any] | None:
+    async def conversation(self, conversation_id: str) -> dict[str, Any] | None:
         """A conversation, its turns, and the payment request waiting on the customer, if any."""
-        row = conversations.get(conversation_id)
+        row = await conversations.get(conversation_id)
         if row is None:
             return None
-        waiting = states.open_request(row["customer_id"]) if row["customer_id"] else None
+        waiting = await states.open_request(row["customer_id"]) if row["customer_id"] else None
         return {
             "conversation_id": str(row["conversation_id"]),
             "customer_id": row["customer_id"],
             "created_at": row["created_at"].isoformat(),
-            "turns": [conversations.public_turn(turn) for turn in conversations.turns(conversation_id)],
+            "turns": [conversations.public_turn(turn) for turn in await conversations.turns(conversation_id)],
             "open_payment_request": states.public(waiting) if waiting else None,
             "handoffs": [
                 {"handoff_id": str(h["handoff_id"]), "reason": h["reason"], "at": h["created_at"].isoformat()}
-                for h in conversations.handoffs(conversation_id)
+                for h in await conversations.handoffs(conversation_id)
             ],
         }
 
-    def turn(self, turn_id: str) -> dict[str, Any] | None:
-        row = conversations.turn(turn_id)
+    async def turn(self, turn_id: str) -> dict[str, Any] | None:
+        row = await conversations.turn(turn_id)
         return conversations.public_turn(row) if row else None
 
     async def post_message(self, conversation_id: str, *, text: str, idempotency_key: str) -> tuple[dict[str, Any], bool]:
@@ -79,17 +78,13 @@ class Control:
         turn's ID, so enqueuing twice starts one workflow.
         """
 
-        def record() -> tuple[dict[str, Any], bool]:
-            if conversations.get(conversation_id) is None:
-                raise Refused(404, "not_found")
-            turn, created = conversations.create_turn(
-                turn_id=new_id(), conversation_id=conversation_id, origin="customer", idempotency_key=idempotency_key, text=text
-            )
-            if not created and turn["request_hash"] != conversations.text_hash(text):
-                raise Refused(422, "idempotency_key_reused", message="This Idempotency-Key was used for a different message.")
-            return turn, created
-
-        turn, created = await asyncio.to_thread(record)
+        if await conversations.get(conversation_id) is None:
+            raise Refused(404, "not_found")
+        turn, created = await conversations.create_turn(
+            turn_id=new_id(), conversation_id=conversation_id, origin="customer", idempotency_key=idempotency_key, text=text
+        )
+        if not created and turn["request_hash"] != conversations.text_hash(text):
+            raise Refused(422, "idempotency_key_reused", message="This Idempotency-Key was used for a different message.")
         turn_id = str(turn["turn_id"])
         if turn["status"] == "queued":
             await self.dbos.enqueue_async(
@@ -111,7 +106,7 @@ class Control:
         act on it at once; without it the turn stops before its next model
         call. Asking twice changes nothing.
         """
-        turn = await asyncio.to_thread(conversations.request_cancel, turn_id)
+        turn = await conversations.request_cancel(turn_id)
         if turn is None:
             raise Refused(404, "not_found")
         if turn["status"] in conversations.ENDED:
@@ -136,28 +131,29 @@ class Control:
         )
         return request_id
 
-    def payment_request(self, request_id: str) -> dict[str, Any] | None:
+    async def payment_request(self, request_id: str) -> dict[str, Any] | None:
         """A request, the bill's status, the customer's payment methods and the request's whole history."""
-        request = states.get(request_id)
+        request = await states.get(request_id)
         if request is None:
             return None
-        bill = telecom.bill(request["bill_id"])
+        bill = await telecom.bill(request["bill_id"])
         return {
             **states.public(request),
             "bill_status": bill["status"] if bill else None,
-            "payment_methods": telecom.payment_methods(request["customer_id"]),
-            "history": [{**row, "at": row["at"].isoformat()} for row in states.history(request_id)],
+            "payment_methods": await telecom.payment_methods(request["customer_id"]),
+            "history": [{**row, "at": row["at"].isoformat()} for row in await states.history(request_id)],
         }
 
-    def _decide(
+    async def _decide(
         self, request_id: str, decision: str, amount_cents: int, payment_method_id: str | None,
         conversation_id: str | None = None,
     ) -> None:  # fmt: skip
-        with db.transaction() as conn:
-            request = conn.execute(
+        async with db.transaction() as conn:
+            request = await db.fetch_one(
+                conn,
                 "SELECT *, expires_at <= now() AS overdue FROM support.payment_requests WHERE request_id = %s FOR UPDATE",
                 (request_id,),
-            ).fetchone()
+            )
             if request is None:
                 raise Refused(404, "not_found")
             # The customer approves an amount they were shown. If it is not this request's amount, something is wrong.
@@ -167,9 +163,9 @@ class Control:
             if status == "awaiting_approval" and conversation_id and conversation_id != str(request["conversation_id"]):
                 # The customer came back in a later conversation. The outcome is reported where they are now,
                 # but only if that conversation was identified as the same customer.
-                if conversations.customer_of(conversation_id) != request["customer_id"]:
+                if await conversations.customer_of(conversation_id) != request["customer_id"]:
                     raise Refused(403, "conversation_is_not_this_customer")
-                conn.execute(
+                await conn.execute(
                     "UPDATE support.payment_requests SET conversation_id = %s WHERE request_id = %s", (conversation_id, request_id)
                 )
 
@@ -178,7 +174,7 @@ class Control:
                     return  # said twice: harmless
                 if status != "awaiting_approval":
                     raise Refused(409, "not_awaiting_approval", status=status)
-                states.move(request_id, "awaiting_approval", "declined", actor="customer", conn=conn)
+                await states.move(request_id, "awaiting_approval", "declined", actor="customer", conn=conn)
                 return
 
             if status in ("approved", "charging", "paid"):
@@ -188,10 +184,10 @@ class Control:
             if request["overdue"]:
                 # The sweep has not closed it yet, but its time is up.
                 raise Refused(409, "expired")
-            usable = {m["payment_method_id"] for m in telecom.payment_methods(request["customer_id"]) if m["usable"]}
+            usable = {m["payment_method_id"] for m in await telecom.payment_methods(request["customer_id"]) if m["usable"]}
             if payment_method_id not in usable:
                 raise Refused(422, "payment_method_not_usable", usable=sorted(usable))
-            states.move(
+            await states.move(
                 request_id, "awaiting_approval", "approved", actor="customer", conn=conn, payment_method_id=payment_method_id
             )
 
@@ -207,7 +203,7 @@ class Control:
         one workflow. If this process dies between the two writes, the sweep
         finds the approved request and starts the job.
         """
-        await asyncio.to_thread(self._decide, request_id, decision, amount_cents, payment_method_id, conversation_id)
+        await self._decide(request_id, decision, amount_cents, payment_method_id, conversation_id)
         await self.dbos.enqueue_async(
             {
                 "workflow_name": "settle_payment", "queue_name": PAYMENTS_QUEUE, "workflow_id": child_id(request_id, "settle"),
@@ -215,15 +211,13 @@ class Control:
             },
             request_id,
         )  # fmt: skip
-        return await asyncio.to_thread(self.payment_request, request_id)
+        return await self.payment_request(request_id)
 
     async def resolve(self, request_id: str, *, outcome: str, note: str) -> dict[str, Any]:
         """A person closes a request parked as ``needs_attention``: it was paid, or it failed."""
         if outcome not in ("paid", "failed"):
             raise Refused(422, "outcome_must_be_paid_or_failed")
-        moved = await asyncio.to_thread(
-            states.move, request_id, "needs_attention", outcome, actor="operator", detail={"note": note}
-        )
+        moved = await states.move(request_id, "needs_attention", outcome, actor="operator", detail={"note": note})
         if not moved:
             raise Refused(409, "not_needs_attention")
         # The customer was told the payment could not be confirmed. Now that it is settled, tell them.
@@ -231,7 +225,7 @@ class Control:
             {"workflow_name": "report_payment_outcome", "queue_name": PAYMENTS_QUEUE, "workflow_id": child_id(request_id, f"report:{outcome}")},
             request_id,
         )  # fmt: skip
-        return await asyncio.to_thread(self.payment_request, request_id)
+        return await self.payment_request(request_id)
 
     async def sweep(self) -> str:
         """Run the sweep now instead of waiting for its schedule. For tests and demos."""

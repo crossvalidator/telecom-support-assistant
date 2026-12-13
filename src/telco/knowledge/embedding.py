@@ -5,7 +5,8 @@ the CPU through the ``fastembed`` library. The Docker image carries the model
 file, so nothing is fetched at run time and no API key is needed.
 
 The model is loaded once per process, on first use. Calls here block for a
-few milliseconds; code on an event loop wraps them in ``asyncio.to_thread``.
+few milliseconds of CPU work; code on an event loop runs them in a thread
+with ``asyncio.to_thread``. They are the only work this code sends to a thread.
 """
 
 from __future__ import annotations

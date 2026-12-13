@@ -9,6 +9,7 @@ that has been paid as Paid. ``--reset`` is for starting a demo again.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 import tomllib
@@ -73,17 +74,17 @@ def read_seed(path: Path | None = None) -> dict[str, list[dict[str, Any]]]:
     return rows
 
 
-def seed(*, reset: bool = False) -> dict[str, int]:
+async def seed(*, reset: bool = False) -> dict[str, int]:
     """Insert the seed rows. Returns how many rows each table gained."""
     rows = read_seed()
     added: dict[str, int] = {}
-    with db.transaction() as conn:
+    async with db.transaction() as conn:
         if reset:
-            conn.execute(
+            await conn.execute(
                 "TRUNCATE support.payment_request_events, support.payment_requests, support.handoffs, "
                 "support.messages, support.turns, support.conversations"
             )
-            conn.execute("TRUNCATE " + ", ".join(f"telecom.{table}" for table in TABLES) + " CASCADE")
+            await conn.execute("TRUNCATE " + ", ".join(f"telecom.{table}" for table in TABLES) + " CASCADE")
         for table, columns in TABLES.items():
             sql = (
                 f"INSERT INTO telecom.{table} ({', '.join(columns)}) "
@@ -91,17 +92,17 @@ def seed(*, reset: bool = False) -> dict[str, int]:
             )
             added[table] = 0
             for row in rows[table]:
-                added[table] += conn.execute(sql, {column: row.get(column) for column in columns}).rowcount
+                added[table] += (await conn.execute(sql, {column: row.get(column) for column in columns})).rowcount
     return added
 
 
-def main() -> None:
+async def main() -> None:
     logs.configure("seed")
-    db.apply_schema()
-    added = seed(reset="--reset" in sys.argv[1:])
+    await db.apply_schema()
+    added = await seed(reset="--reset" in sys.argv[1:])
     log.info("seed done", extra={"rows_added": added})
-    db.close()
+    await db.close()
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

@@ -7,8 +7,8 @@ from tests.payments.helpers import bill_status
 from .helpers import MANUAL_URL, Chat, payment_requests, saved_messages, shown_text, tool_calls, types
 
 
-def conversation_row(chat: Chat) -> dict:
-    return db.query_one("SELECT * FROM support.conversations WHERE conversation_id = %s", (chat.id,))
+async def conversation_row(chat: Chat) -> dict:
+    return await db.query_one("SELECT * FROM support.conversations WHERE conversation_id = %s", (chat.id,))
 
 
 async def test_each_way_the_policy_allows_identifies_the_customer(api):
@@ -32,7 +32,7 @@ async def test_wrong_details_identify_nobody_and_attempts_are_capped(api):
     assert "could not find an account" in turn["reply"] and (await chat.view())["customer_id"] is None
     await chat.say("Show my bills. Customer ID C9999")
     await chat.say("Show my bills. My number is 555-000-0000")
-    assert conversation_row(chat)["identify_failures"] == 3
+    assert (await conversation_row(chat))["identify_failures"] == 3
 
     # After three failures even the right details are refused, and the customer is handed to a person.
     last = await chat.say("Show my bills. Customer ID C1001")
@@ -60,8 +60,8 @@ async def test_only_the_customers_own_overdue_bill_gets_a_payment_request(api):
     nothing_due = await chat.say("I want to pay my overdue bill")
     assert "no overdue bill" in nothing_due["reply"]
 
-    assert payment_requests("C1001") == [] and payment_requests("C1002") == []
-    assert bill_status("B1005") == "Overdue" and bill_status("B1002") == "Issued"
+    assert await payment_requests("C1001") == [] and await payment_requests("C1002") == []
+    assert await bill_status("B1005") == "Overdue" and await bill_status("B1002") == "Issued"
 
 
 async def test_a_second_request_while_one_is_open_is_refused(api):
@@ -69,7 +69,7 @@ async def test_a_second_request_while_one_is_open_is_refused(api):
     await chat.say("I'm C1002 and I want to pay my overdue bill")
     again = await chat.say("Please pay bill B1005")
     assert "already a payment request open for bill B1005" in again["reply"]
-    assert len(payment_requests("C1002")) == 1
+    assert len(await payment_requests("C1002")) == 1
     assert types(await chat.events()).count("payment_request") == 1
 
 
@@ -165,7 +165,7 @@ async def test_a_turn_that_never_finishes_is_stopped_at_its_limit(api):
     assert turn["reason"] in ("max_tool_calls", "max_model_calls")
     assert turn["usage"]["tool_calls"] <= 12
     # What the stopped turn did stays in the model's history, with a note saying why there was no reply.
-    kept = saved_messages(turn["turn_id"])
+    kept = await saved_messages(turn["turn_id"])
     assert "get_plans" in kept and "stopped before a reply because it reached a limit" in kept
     after = await chat.say("hello")
     assert after["status"] == "completed"

@@ -107,10 +107,10 @@ def shown_text(found: list[dict[str, Any]]) -> str:
     return "\n\n".join(pieces)
 
 
-def payment_requests(customer_id: str) -> list[dict[str, Any]]:
-    return db.query("SELECT * FROM support.payment_requests WHERE customer_id = %s ORDER BY created_at", (customer_id,))
+async def payment_requests(customer_id: str) -> list[dict[str, Any]]:
+    return await db.query("SELECT * FROM support.payment_requests WHERE customer_id = %s ORDER BY created_at", (customer_id,))
 
 
-def saved_messages(turn_id: str) -> str:
-    row = db.query_one("SELECT messages FROM support.messages WHERE turn_id = %s", (turn_id,))
+async def saved_messages(turn_id: str) -> str:
+    row = await db.query_one("SELECT messages FROM support.messages WHERE turn_id = %s", (turn_id,))
     return json.dumps(row["messages"]) if row else ""

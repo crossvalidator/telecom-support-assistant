@@ -19,7 +19,6 @@ could not ask -> park the request as ``needs_attention`` and change nothing.
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import logging
 from dataclasses import dataclass
@@ -111,9 +110,9 @@ async def emit(conversation_id: str | None, type: str, data: dict[str, Any]) -> 
     await events.from_step(conversation_id, type, data)
 
 
-def summary(request: dict[str, Any]) -> dict[str, Any]:
+async def summary(request: dict[str, Any]) -> dict[str, Any]:
     """What a payment workflow returns and publishes: the request, and the bill's status read back."""
-    bill = telecom.bill(request["bill_id"])
+    bill = await telecom.bill(request["bill_id"])
     return {**states.public(request), "bill_status": bill["status"] if bill else None}
 
 
@@ -137,8 +136,8 @@ async def tell_customer(request: dict[str, Any], answer: str) -> None:
         return
     happened, said = (text.format(bill_id=request["bill_id"]) for text in (ACCEPTED if answer == "accepted" else DECLINED))
     turn_id = child_id(request["request_id"], f"answer:{answer}")
-    await asyncio.to_thread(
-        statements.record, turn_id=turn_id, conversation_id=conversation_id,
+    await statements.record(
+        turn_id=turn_id, conversation_id=conversation_id,
         key=f"payment-answer:{request['request_id']}:{answer}", happened=happened, said=said,
     )  # fmt: skip
     await events.from_step(conversation_id, "assistant_message", {"turn_id": turn_id, "text": said})
@@ -157,8 +156,8 @@ async def open_outcome_turn(request: dict[str, Any]) -> dict[str, Any]:
         conversation_id=request["conversation_id"], turn_id=child_id(request_id, f"outcome-turn:{status}"),
         text=statements.automated(OUTCOME.format(bill_id=request["bill_id"])), origin="system",
     )  # fmt: skip
-    await asyncio.to_thread(
-        conversations.create_turn, turn_id=job["turn_id"], conversation_id=job["conversation_id"], origin="system",
+    await conversations.create_turn(
+        turn_id=job["turn_id"], conversation_id=job["conversation_id"], origin="system",
         idempotency_key=f"payment-outcome:{request_id}:{status}", text=job["text"],
     )  # fmt: skip
     return job
@@ -186,8 +185,7 @@ async def report(request: dict[str, Any]) -> None:
 
 @DBOS.step(name="create_request")
 async def create_request(request: dict[str, Any]) -> dict[str, Any]:
-    outcome = await asyncio.to_thread(
-        states.create,
+    outcome = await states.create(
         request_id=request["request_id"],
         customer_id=request["customer_id"],
         bill_id=request["bill_id"],
@@ -196,8 +194,8 @@ async def create_request(request: dict[str, Any]) -> dict[str, Any]:
         workflow_id=DBOS.workflow_id,
     )
     if outcome["outcome"] == "created":
-        outcome = {"outcome": "created", "request": await asyncio.to_thread(summary, outcome["request"])}
-        outcome["payment_methods"] = await asyncio.to_thread(telecom.payment_methods, request["customer_id"])
+        outcome = {"outcome": "created", "request": await summary(outcome["request"])}
+        outcome["payment_methods"] = await telecom.payment_methods(request["customer_id"])
     elif "open_request" in outcome:
         other = outcome["open_request"]
         outcome["open_request"] = {**other, "request_id": str(other["request_id"])}
@@ -224,29 +222,30 @@ async def request_payment(request: dict[str, Any]) -> dict[str, Any]:
 
 @DBOS.step(name="load_request")
 async def load_request(request_id: str) -> dict[str, Any]:
-    request = await asyncio.to_thread(states.get, request_id)
-    return {"outcome": "not_found"} if request is None else {"outcome": "found", **await asyncio.to_thread(summary, request)}
+    request = await states.get(request_id)
+    return {"outcome": "not_found"} if request is None else {"outcome": "found", **await summary(request)}
 
 
-def _begin_charge(request_id: str, workflow_id: str | None) -> dict[str, Any]:
-    with db.transaction() as conn:
-        request = conn.execute(
+async def _begin_charge(request_id: str, workflow_id: str | None) -> dict[str, Any]:
+    async with db.transaction() as conn:
+        request = await db.fetch_one(
+            conn,
             "SELECT * FROM support.payment_requests WHERE request_id = %s FOR UPDATE", (request_id,)
-        ).fetchone()
+        )
         if request["status"] != "approved":
             return {"outcome": request["status"]}  # "charging" when this step is run a second time
-        bill = conn.execute("SELECT * FROM telecom.bills WHERE bill_id = %s FOR UPDATE", (request["bill_id"],)).fetchone()
+        bill = await db.fetch_one(conn, "SELECT * FROM telecom.bills WHERE bill_id = %s FOR UPDATE", (request["bill_id"],))
         if bill["status"] != "Awaiting Payment" or telecom.to_cents(bill["total_due"]) != request["amount_cents"]:
-            states.move(request_id, "approved", "failed", actor="workflow", workflow_id=workflow_id, conn=conn, reason="bill_changed")
+            await states.move(request_id, "approved", "failed", actor="workflow", workflow_id=workflow_id, conn=conn, reason="bill_changed")
             return {"outcome": "bill_changed"}
-        states.move(request_id, "approved", "charging", actor="workflow", workflow_id=workflow_id, conn=conn)
+        await states.move(request_id, "approved", "charging", actor="workflow", workflow_id=workflow_id, conn=conn)
         return {"outcome": "charging"}
 
 
 @DBOS.step(name="begin_charge")
 async def begin_charge(request_id: str) -> dict[str, Any]:
     """The last check before money moves: the bill is still waiting for exactly this amount."""
-    return await asyncio.to_thread(_begin_charge, request_id, DBOS.workflow_id)
+    return await _begin_charge(request_id, DBOS.workflow_id)
 
 
 @provider_step("charge")
@@ -271,36 +270,37 @@ async def find_charge(request_id: str) -> dict[str, Any]:
     return {"outcome": "charged", "charge_id": reply.body["charge_id"]}
 
 
-def _finish(request_id: str, charged: dict[str, Any], workflow_id: str | None) -> dict[str, Any]:
-    def go(new: str, **fields: Any) -> None:
-        states.move(request_id, "charging", new, actor="workflow", workflow_id=workflow_id, conn=conn, **fields)
+async def _finish(request_id: str, charged: dict[str, Any], workflow_id: str | None) -> dict[str, Any]:
+    async def go(new: str, **fields: Any) -> None:
+        await states.move(request_id, "charging", new, actor="workflow", workflow_id=workflow_id, conn=conn, **fields)
 
-    with db.transaction() as conn:
-        request = conn.execute(
+    async with db.transaction() as conn:
+        request = await db.fetch_one(
+            conn,
             "SELECT * FROM support.payment_requests WHERE request_id = %s FOR UPDATE", (request_id,)
-        ).fetchone()
+        )
         # If this step is being run a second time the request has already left "charging"; the moves below change nothing.
         if charged["outcome"] == "charged":
-            bill = conn.execute("SELECT status FROM telecom.bills WHERE bill_id = %s FOR UPDATE", (request["bill_id"],)).fetchone()
+            bill = await db.fetch_one(conn, "SELECT status FROM telecom.bills WHERE bill_id = %s FOR UPDATE", (request["bill_id"],))
             if bill["status"] == "Awaiting Payment":
-                go("paid", provider_charge_id=charged["charge_id"])
+                await go("paid", provider_charge_id=charged["charge_id"])
             else:
                 # Money was taken for a bill that can no longer be marked paid. A person decides; no automatic refund.
-                go("needs_attention", provider_charge_id=charged["charge_id"], reason="charged_but_bill_not_awaiting_payment")
+                await go("needs_attention", provider_charge_id=charged["charge_id"], reason="charged_but_bill_not_awaiting_payment")
         elif charged["outcome"] == "declined":
-            go("failed", reason="card_declined")
+            await go("failed", reason="card_declined")
         elif charged["outcome"] == "not_charged":
-            go("failed", reason="provider_unavailable")
+            await go("failed", reason="provider_unavailable")
         else:
-            go("needs_attention", reason="charge_outcome_unknown")
+            await go("needs_attention", reason="charge_outcome_unknown")
     # Read back after the commit: what we report is what the database now says.
-    return summary(states.get(request_id))
+    return await summary(await states.get(request_id))
 
 
 @DBOS.step(name="finish")
 async def finish(request_id: str, charged: dict[str, Any]) -> dict[str, Any]:
     """Record the outcome and the bill's new status in one transaction, then read both back."""
-    result = await asyncio.to_thread(_finish, request_id, charged, DBOS.workflow_id)
+    result = await _finish(request_id, charged, DBOS.workflow_id)
     log.info("payment settled", extra={"status": result["status"], "reason": result["reason"], "bill_status": result["bill_status"]})
     return result
 
@@ -366,27 +366,26 @@ async def report_payment_outcome(request_id: str) -> dict[str, Any]:
 # ---------------------------------------------------------------- sweep
 
 
-def _expire_due() -> list[dict[str, Any]]:
-    due = db.query("SELECT request_id FROM support.payment_requests WHERE status = 'awaiting_approval' AND expires_at <= now()")
+async def _expire_due() -> list[dict[str, Any]]:
+    due = await db.query("SELECT request_id FROM support.payment_requests WHERE status = 'awaiting_approval' AND expires_at <= now()")
     expired = []
     for row in due:
         request_id = str(row["request_id"])
-        if states.move(request_id, "awaiting_approval", "expired", actor="sweep", reason="not_answered_in_time"):
-            expired.append(summary(states.get(request_id)))
+        if await states.move(request_id, "awaiting_approval", "expired", actor="sweep", reason="not_answered_in_time"):
+            expired.append(await summary(await states.get(request_id)))
     return expired
 
 
 @DBOS.step(name="expire_due")
 async def expire_due() -> list[dict[str, Any]]:
     """Close every request whose time to answer has run out. The bill goes back to Overdue."""
-    return await asyncio.to_thread(_expire_due)
+    return await _expire_due()
 
 
 @DBOS.step(name="find_stranded")
 async def find_stranded() -> list[str]:
     """Approved requests whose charge never started, e.g. because the API died between recording the approval and enqueuing the job."""
-    rows = await asyncio.to_thread(
-        db.query,
+    rows = await db.query(
         "SELECT request_id FROM support.payment_requests WHERE status = 'approved' "
         "AND updated_at < now() - make_interval(secs => %s)",
         (settings.stranded_after_seconds,),

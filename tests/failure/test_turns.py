@@ -65,11 +65,11 @@ async def test_interrupt_in_the_middle_of_a_reply_keeps_what_was_written(api):
     assert found[-1]["type"] == "turn_end" and found[-1]["data"]["status"] == "cancelled"
 
     # The model's history holds the message, the half reply, and a note that it was interrupted.
-    kept = saved_messages(turn_id)
+    kept = await saved_messages(turn_id)
     assert "drip hello" in kept and turn["reply"] in kept and "[Automated message] The user interrupted the previous turn" in kept
     # The conversation carries on, and the workflow ended normally: nothing is left running.
     assert (await chat.say("hello"))["status"] == "completed"
-    assert workflow_row(turn_id)["status"] == "SUCCESS"
+    assert (await workflow_row(turn_id))["status"] == "SUCCESS"
 
 
 async def test_interrupt_before_a_tool_runs_stops_the_tool(api):
@@ -82,8 +82,8 @@ async def test_interrupt_before_a_tool_runs_stops_the_tool(api):
     assert (turn["status"], turn["reply"]) == ("cancelled", None)
     found = await chat.events(posted["turn_id"])
     # The model was about to ask for a tool when it was interrupted. No tool was run.
-    assert "tool_result" not in types(found) and "get_plans" not in step_names(posted["turn_id"])
-    assert "what plans are on offer" in saved_messages(posted["turn_id"])
+    assert "tool_result" not in types(found) and "get_plans" not in await step_names(posted["turn_id"])
+    assert "what plans are on offer" in await saved_messages(posted["turn_id"])
     # Asked again, it is answered: the unfinished tool call in the history does not get in the way.
     again = await chat.say("what plans are on offer?")
     assert again["status"] == "completed" and "Basic Plan" in again["reply"]
@@ -101,14 +101,14 @@ async def test_interrupt_while_the_model_says_nothing_stops_at_once(api):
     assert time.monotonic() - asked < 5
     assert (turn["status"], turn["reason"], turn["reply"]) == ("cancelled", "cancel_requested", None)
     # The workflow ended normally, and the conversation carries on.
-    assert workflow_row(posted["turn_id"])["status"] == "SUCCESS"
-    assert "silent hello" in saved_messages(posted["turn_id"])
+    assert (await workflow_row(posted["turn_id"]))["status"] == "SUCCESS"
+    assert "silent hello" in await saved_messages(posted["turn_id"])
     # A turn that ended with no answer at all does not disturb the ones after it: each keeps its own
     # message and its own reply.
     for text in ("hello", "what plans are on offer?"):
         after = await chat.say(text)
         assert after["status"] == "completed" and after["reply"]
-        assert text in saved_messages(after["turn_id"])
+        assert text in await saved_messages(after["turn_id"])
     assert "Basic Plan" in after["reply"]
 
 
@@ -117,19 +117,19 @@ async def test_a_stop_request_whose_signal_was_lost_still_stops_the_turn(api):
     posted = (await chat.post("slow: what plans are on offer?")).json()
     await asyncio.sleep(0.5)
     # The request is written on the turn's row, as the API writes it, but no signal is sent.
-    await asyncio.to_thread(conversations.request_cancel, posted["turn_id"])
+    await conversations.request_cancel(posted["turn_id"])
 
     turn = await chat.turn(posted["turn_id"])
     # The turn reads the row when the model's answer is complete: it stops there, and the tool it asked for is not run.
     assert (turn["status"], turn["reply"]) == ("cancelled", None)
-    assert "tool_result" not in types(await chat.events(posted["turn_id"])) and "get_plans" not in step_names(posted["turn_id"])
+    assert "tool_result" not in types(await chat.events(posted["turn_id"])) and "get_plans" not in await step_names(posted["turn_id"])
 
 
 async def test_a_worker_that_lost_the_signal_channel_catches_up_when_it_joins_again(api):
     chat = await Chat.start(api)
     posted = (await chat.post("silent hello")).json()
     await asyncio.sleep(0.5)
-    await asyncio.to_thread(conversations.request_cancel, posted["turn_id"])  # written, and no signal sent
+    await conversations.request_cancel(posted["turn_id"])  # written, and no signal sent
     asked = time.monotonic()
     # Every worker's connection to the signal channel is dropped. On joining again each reads the rows of its turns.
     await events.client().client_kill_filter(_type="pubsub")
@@ -149,7 +149,7 @@ async def test_interrupt_of_a_turn_still_waiting_in_the_queue(api):
     turn = await chat.turn(second["turn_id"])
     assert (turn["status"], turn["usage"]["model_calls"]) == ("cancelled", 0)
     # Its message is still part of the conversation the model sees.
-    assert "what plans are on offer?" in saved_messages(second["turn_id"])
+    assert "what plans are on offer?" in await saved_messages(second["turn_id"])
 
 
 async def test_ctrl_c_in_the_terminal_client_interrupts_the_turn(api, stack):
@@ -201,7 +201,7 @@ async def test_worker_dies_mid_turn_after_starting_a_payment_request(api, worker
 
     # Wait until the payment request exists, then kill the worker while the model is writing its reply.
     for _ in range(200):
-        if payment_requests("C1002"):
+        if await payment_requests("C1002"):
             break
         await asyncio.sleep(0.05)
     await asyncio.sleep(0.3)
@@ -209,9 +209,9 @@ async def test_worker_dies_mid_turn_after_starting_a_payment_request(api, worker
 
     # What Postgres knows: the turn is running, its workflow unfinished, the request made, the bill waiting.
     assert (await api.get(f"/turns/{turn_id}")).json()["status"] == "running"
-    assert workflow_row(turn_id)["status"] == "PENDING"
-    assert bill_status() == "Awaiting Payment"
-    steps_before = step_names(turn_id)
+    assert (await workflow_row(turn_id))["status"] == "PENDING"
+    assert await bill_status() == "Awaiting Payment"
+    steps_before = await step_names(turn_id)
     assert "identify_customer" in steps_before and "get_bills" in steps_before
 
     # A new worker with the same executor ID finds the turn and finishes it.
@@ -220,12 +220,12 @@ async def test_worker_dies_mid_turn_after_starting_a_payment_request(api, worker
     assert turn["status"] == "completed" and "payment request for bill B1005" in turn["reply"]
 
     # Nothing was done twice: one request, one request event, each tool called once.
-    assert len(payment_requests("C1002")) == 1
+    assert len(await payment_requests("C1002")) == 1
     found = await chat.events()
     assert types(found).count("payment_request") == 1 and types(found).count("turn_start") == 1
     assert tool_calls(found) == ["identify_customer", "get_bills", "send_payment_request"]
-    assert step_names(turn_id)[: len(steps_before)] == steps_before
-    assert workflow_row(turn_id) == {"status": "SUCCESS", "recovery_attempts": 2}
+    assert (await step_names(turn_id))[: len(steps_before)] == steps_before
+    assert await workflow_row(turn_id) == {"status": "SUCCESS", "recovery_attempts": 2}
 
 
 async def test_a_message_sent_while_the_worker_is_down_is_answered_when_it_returns(api, workers):

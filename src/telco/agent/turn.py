@@ -96,31 +96,26 @@ WHY_NO_REPLY = {
 
 @DBOS.step(name="begin_turn")
 async def begin_turn(job: dict[str, Any]) -> dict[str, Any]:
-    def read() -> dict[str, Any]:
-        turn = conversations.begin_turn(job["turn_id"], model_name())
-        if turn is None:
-            return {"outcome": "not_runnable"}
-        return {"outcome": "started", "history": conversations.history(job["conversation_id"])}
-
-    started = await asyncio.to_thread(read)
-    if started["outcome"] == "started":
-        await events.from_step(job["conversation_id"], "turn_start", {"turn_id": job["turn_id"], "origin": job["origin"], "text": job["text"]})
-    return started
+    if await conversations.begin_turn(job["turn_id"], model_name()) is None:
+        return {"outcome": "not_runnable"}
+    history = await conversations.history(job["conversation_id"])
+    await events.from_step(job["conversation_id"], "turn_start", {"turn_id": job["turn_id"], "origin": job["origin"], "text": job["text"]})
+    return {"outcome": "started", "history": history}
 
 
 @DBOS.step(name="progress")
 async def progress(turn_id: str) -> dict[str, Any]:
     """How long the turn has run and whether it was asked to stop. A step, so a re-run of the workflow sees what it saw the first time."""
-    return await asyncio.to_thread(conversations.progress, turn_id)
+    return await conversations.progress(turn_id)
 
 
 @DBOS.step(name="finish_turn", retries_allowed=True, max_attempts=5, interval_seconds=0.5, backoff_rate=2.0)
 async def finish_turn(job: dict[str, Any], ended: dict[str, Any], messages: list[Any]) -> dict[str, Any]:
     """Save the reply and the messages in one transaction, then tell whoever is watching."""
     turn_id, conversation_id = job["turn_id"], job["conversation_id"]
-    await asyncio.to_thread(
-        conversations.finish_turn, turn_id=turn_id, conversation_id=conversation_id, status=ended["status"],
-        reason=ended["reason"], reply=ended["reply"], references=ended["references"], messages=messages, usage=ended["usage"],
+    await conversations.finish_turn(
+        turn_id=turn_id, conversation_id=conversation_id, status=ended["status"], reason=ended["reason"],
+        reply=ended["reply"], references=ended["references"], messages=messages, usage=ended["usage"],
     )  # fmt: skip
     result = {"turn_id": turn_id, "origin": job["origin"], **ended}
     log.info("turn ended", extra={"status": ended["status"], "reason": ended["reason"], **ended["usage"]})
@@ -164,7 +159,7 @@ async def watch_for_stops() -> None:
 
     async def catch_up() -> None:
         # Signals sent while this worker was off the channel are gone. The rows say what they said.
-        for turn_id in await asyncio.to_thread(conversations.cancel_requested_among, list(_stops)):
+        for turn_id in await conversations.cancel_requested_among(list(_stops)):
             _stop(turn_id)
 
     async for signal in signals.receive(joined=catch_up):
@@ -298,7 +293,7 @@ class Interruptible(WrapperModel):
                 # The answer is complete. One last look, at the event and at the row itself: an answer that
                 # asks for a tool must not start that tool after the customer said stop, even if the signal
                 # was lost.
-                if stop.is_set() or await asyncio.to_thread(conversations.cancel_requested, turn_id):
+                if stop.is_set() or await conversations.cancel_requested(turn_id):
                     interrupted()
 
             stream._get_event_iterator = until_interrupted  # type: ignore[method-assign]

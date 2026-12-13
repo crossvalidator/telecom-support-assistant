@@ -11,6 +11,7 @@ and adding a document is one manifest entry and a re-run.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import tomllib
@@ -35,13 +36,13 @@ def _hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def ingest_document(document: dict[str, str], text: str) -> dict[str, int]:
+async def ingest_document(document: dict[str, str], text: str) -> dict[str, int]:
     """Bring one document's chunks in Postgres in line with ``text``. Returns what it did."""
     document_id, model = document["id"], embedding.model_name()
     chunks = {f"{document_id}#{chunk.key}": chunk for chunk in chunk_markdown(text)}
     stored = {
         row["chunk_id"]: row
-        for row in db.query(
+        for row in await db.query(
             "SELECT chunk_id, text_hash, embedding_model FROM support.doc_chunks WHERE document_id = %s", (document_id,)
         )
     }
@@ -52,11 +53,11 @@ def ingest_document(document: dict[str, str], text: str) -> dict[str, int]:
 
     to_embed = [chunk_id for chunk_id in chunks if not unchanged(chunk_id)]
     # The slow part, done before the transaction opens.
-    vectors = dict(zip(to_embed, embedding.embed_texts([chunks[c].indexed_text for c in to_embed]))) if to_embed else {}
+    vectors = dict(zip(to_embed, await asyncio.to_thread(embedding.embed_texts, [chunks[c].indexed_text for c in to_embed]))) if to_embed else {}
     gone = [chunk_id for chunk_id in stored if chunk_id not in chunks]
 
-    with db.transaction() as conn:
-        conn.execute(
+    async with db.transaction() as conn:
+        await conn.execute(
             "INSERT INTO support.documents (document_id, title, source_url, content_hash) VALUES (%s, %s, %s, %s) "
             "ON CONFLICT (document_id) DO UPDATE SET title = EXCLUDED.title, source_url = EXCLUDED.source_url, "
             "content_hash = EXCLUDED.content_hash, ingested_at = now()",
@@ -69,7 +70,7 @@ def ingest_document(document: dict[str, str], text: str) -> dict[str, int]:
                 "line_end": chunk.line_end, "text": chunk.text, "text_hash": _hash(chunk.indexed_text),
             }  # fmt: skip
             if chunk_id in vectors:
-                conn.execute(
+                await conn.execute(
                     "INSERT INTO support.doc_chunks (chunk_id, document_id, position, heading_path, anchor, line_start, "
                     "line_end, text, text_hash, embedding, embedding_model) VALUES (%(chunk_id)s, %(document_id)s, "
                     "%(position)s, %(heading_path)s, %(anchor)s, %(line_start)s, %(line_end)s, %(text)s, %(text_hash)s, "
@@ -81,34 +82,34 @@ def ingest_document(document: dict[str, str], text: str) -> dict[str, int]:
                 )
             else:
                 # Same text and model: only its place in the file may have moved.
-                conn.execute(
+                await conn.execute(
                     "UPDATE support.doc_chunks SET position = %(position)s, line_start = %(line_start)s, "
                     "line_end = %(line_end)s WHERE chunk_id = %(chunk_id)s",
                     row,
                 )
         if gone:
-            conn.execute("DELETE FROM support.doc_chunks WHERE chunk_id = ANY(%s)", (gone,))
+            await conn.execute("DELETE FROM support.doc_chunks WHERE chunk_id = ANY(%s)", (gone,))
     return {"chunks": len(chunks), "embedded": len(to_embed), "deleted": len(gone)}
 
 
-def ingest() -> dict[str, dict[str, int]]:
+async def ingest() -> dict[str, dict[str, int]]:
     """Ingest every document in the manifest, and drop any document no longer listed."""
     manifest = read_manifest()
     report = {}
     for document in manifest:
         text = (Path(settings.data_dir) / document["path"]).read_text()
-        report[document["id"]] = ingest_document(document, text)
+        report[document["id"]] = await ingest_document(document, text)
         log.info("document ingested", extra={"document_id": document["id"], **report[document["id"]]})
-    db.execute("DELETE FROM support.documents WHERE NOT (document_id = ANY(%s))", ([d["id"] for d in manifest],))
+    await db.execute("DELETE FROM support.documents WHERE NOT (document_id = ANY(%s))", ([d["id"] for d in manifest],))
     return report
 
 
-def main() -> None:
+async def main() -> None:
     logs.configure("ingest")
-    db.apply_schema()
-    ingest()
-    db.close()
+    await db.apply_schema()
+    await ingest()
+    await db.close()
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

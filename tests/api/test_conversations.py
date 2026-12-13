@@ -18,7 +18,7 @@ async def test_the_same_message_posted_twice_is_one_turn(api):
     third = await chat.post("hello", key)  # also after the turn has ended
     assert third.json()["turn_id"] == first.json()["turn_id"] and third.json()["status"] == "completed"
 
-    assert db.query_one("SELECT count(*) AS n FROM support.turns WHERE conversation_id = %s", (chat.id,))["n"] == 1
+    assert (await db.query_one("SELECT count(*) AS n FROM support.turns WHERE conversation_id = %s", (chat.id,)))["n"] == 1
     assert [e["type"] for e in await chat.events()].count("turn_start") == 1
     # The same key with different words is a client's mistake, and is said so.
     different = await chat.post("something else", key)

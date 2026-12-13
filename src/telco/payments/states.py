@@ -17,10 +17,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from .. import db, telecom
+from ..db import Connection
 
 OPEN = ("awaiting_approval", "approved", "charging", "needs_attention")
 
@@ -41,41 +41,41 @@ MOVES = {
 BILL_STATUS = {"paid": "Paid", "declined": "Overdue", "expired": "Overdue", "failed": "Overdue"}
 
 
-def _history(conn: Connection, request_id: str, old: str | None, new: str, actor: str, workflow_id: str | None, detail: dict) -> None:
-    conn.execute(
+async def _history(conn: Connection, request_id: str, old: str | None, new: str, actor: str, workflow_id: str | None, detail: dict) -> None:
+    await conn.execute(
         "INSERT INTO support.payment_request_events (request_id, from_status, to_status, actor, workflow_id, detail) "
         "VALUES (%s, %s, %s, %s, %s, %s)",
         (request_id, old, new, actor, workflow_id, Jsonb(detail)),
     )
 
 
-def get(request_id: str) -> dict[str, Any] | None:
-    return db.query_one("SELECT * FROM support.payment_requests WHERE request_id = %s", (request_id,))
+async def get(request_id: str) -> dict[str, Any] | None:
+    return await db.query_one("SELECT * FROM support.payment_requests WHERE request_id = %s", (request_id,))
 
 
-def open_request(customer_id: str) -> dict[str, Any] | None:
+async def open_request(customer_id: str) -> dict[str, Any] | None:
     """The customer's request that is still open, if any. The database allows at most one."""
-    return db.query_one(
+    return await db.query_one(
         "SELECT * FROM support.payment_requests WHERE customer_id = %s AND status = ANY(%s)", (customer_id, list(OPEN))
     )
 
 
-def latest_request(customer_id: str) -> dict[str, Any] | None:
+async def latest_request(customer_id: str) -> dict[str, Any] | None:
     """The customer's most recent request, open or closed."""
-    return db.query_one(
+    return await db.query_one(
         "SELECT * FROM support.payment_requests WHERE customer_id = %s ORDER BY created_at DESC LIMIT 1", (customer_id,)
     )
 
 
-def history(request_id: str) -> list[dict[str, Any]]:
-    return db.query(
+async def history(request_id: str) -> list[dict[str, Any]]:
+    return await db.query(
         "SELECT from_status, to_status, actor, workflow_id, detail, at FROM support.payment_request_events "
         "WHERE request_id = %s ORDER BY event_id",
         (request_id,),
     )
 
 
-def create(
+async def create(
     *, request_id: str, customer_id: str, bill_id: str, conversation_id: str | None, ttl_seconds: float,
     workflow_id: str | None = None,
 ) -> dict[str, Any]:  # fmt: skip
@@ -92,38 +92,41 @@ def create(
 
     Calling it again with the same ``request_id`` returns the request already made.
     """
-    with db.transaction() as conn:
-        existing = conn.execute("SELECT * FROM support.payment_requests WHERE request_id = %s", (request_id,)).fetchone()
+    async with db.transaction() as conn:
+        existing = await db.fetch_one(conn, "SELECT * FROM support.payment_requests WHERE request_id = %s", (request_id,))
         if existing is not None:
             return {"outcome": "created", "request": existing}
 
-        bill = conn.execute("SELECT * FROM telecom.bills WHERE bill_id = %s FOR UPDATE", (bill_id,)).fetchone()
+        bill = await db.fetch_one(conn, "SELECT * FROM telecom.bills WHERE bill_id = %s FOR UPDATE", (bill_id,))
         if bill is None or bill["customer_id"] != customer_id:
             # The same answer for "no such bill" and "someone else's bill": say nothing about other customers.
             return {"outcome": "refused", "reason": "bill_not_found"}
-        other = conn.execute(
+        other = await db.fetch_one(
+            conn,
             "SELECT request_id, bill_id, status FROM support.payment_requests WHERE customer_id = %s AND status = ANY(%s)",
             (customer_id, list(OPEN)),
-        ).fetchone()
+        )
         if other is not None:
             return {"outcome": "refused", "reason": "another_request_open", "open_request": other}
         if bill["status"] != "Overdue":
             return {"outcome": "refused", "reason": "bill_not_overdue", "bill_status": bill["status"]}
-        if not any(method["usable"] for method in telecom.payment_methods(customer_id)):
+        methods = await telecom.payment_methods(customer_id)
+        if not any(method["usable"] for method in methods):
             return {"outcome": "refused", "reason": "no_usable_payment_method"}
 
-        request = conn.execute(
+        request = await db.fetch_one(
+            conn,
             "INSERT INTO support.payment_requests (request_id, customer_id, bill_id, conversation_id, amount_cents, "
             "status, expires_at) VALUES (%s, %s, %s, %s, %s, 'awaiting_approval', now() + make_interval(secs => %s)) "
             "RETURNING *",
             (request_id, customer_id, bill_id, conversation_id, telecom.to_cents(bill["total_due"]), ttl_seconds),
-        ).fetchone()
-        conn.execute("UPDATE telecom.bills SET status = 'Awaiting Payment' WHERE bill_id = %s", (bill_id,))
-        _history(conn, request_id, None, "awaiting_approval", "agent", workflow_id, {"bill_id": bill_id})
+        )
+        await conn.execute("UPDATE telecom.bills SET status = 'Awaiting Payment' WHERE bill_id = %s", (bill_id,))
+        await _history(conn, request_id, None, "awaiting_approval", "agent", workflow_id, {"bill_id": bill_id})
         return {"outcome": "created", "request": request}
 
 
-def move(
+async def move(
     request_id: str,
     old: str,
     new: str,
@@ -146,28 +149,29 @@ def move(
     if unknown:
         raise ValueError(f"not columns a move may set: {sorted(unknown)}")
 
-    def run(conn: Connection) -> bool:
+    async def run(conn: Connection) -> bool:
         assignments = "".join(f", {column} = %({column})s" for column in fields)
-        row = conn.execute(
+        row = await db.fetch_one(
+            conn,
             f"UPDATE support.payment_requests SET status = %(new)s, updated_at = now(){assignments} "  # noqa: S608
             "WHERE request_id = %(request_id)s AND status = %(old)s RETURNING bill_id",
             {"new": new, "old": old, "request_id": request_id, **fields},
-        ).fetchone()
+        )
         if row is None:
             return False
         if new in BILL_STATUS:
             # Only a bill that is still waiting for this payment is touched.
-            conn.execute(
+            await conn.execute(
                 "UPDATE telecom.bills SET status = %s WHERE bill_id = %s AND status = 'Awaiting Payment'",
                 (BILL_STATUS[new], row["bill_id"]),
             )
-        _history(conn, request_id, old, new, actor, workflow_id, {**(detail or {}), **fields})
+        await _history(conn, request_id, old, new, actor, workflow_id, {**(detail or {}), **fields})
         return True
 
     if conn is not None:
-        return run(conn)
-    with db.transaction() as own:
-        return run(own)
+        return await run(conn)
+    async with db.transaction() as own:
+        return await run(own)
 
 
 def public(request: dict[str, Any]) -> dict[str, Any]:

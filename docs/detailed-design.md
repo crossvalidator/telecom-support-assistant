@@ -29,6 +29,12 @@ Postgres.
 | Mock payment provider | Charge and lookup by idempotency key, with fault injection | |
 | CLI | Runs inside Compose, so a reviewer needs only Docker | |
 
+Both processes are async, and so is every call to Postgres and Redis: a call
+that is waiting holds no thread. The number of database calls in progress is
+limited by the connection pool (`DB_POOL_SIZE`, ten per process) and a call
+that cannot get a connection within `DB_POOL_TIMEOUT_SECONDS` fails. The one
+thing sent to a thread is the embedding model, which is CPU work.
+
 ## What crosses each boundary
 
 Every message is plain data with a version field.
