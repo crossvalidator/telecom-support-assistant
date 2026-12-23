@@ -65,7 +65,8 @@ was set up on a clean machine.
   against it. The model timeout was passed to the provider's client, which
   applies it to the wait for each piece of an answer, not to the whole call,
   and then retries twice on its own before the step's retries begin.
-- **Fix:** both limits are now enforced on every wait for the model, in the
+- **Fix (23 December 2026):** both limits are now enforced on every wait for
+  the model, in the
   place that already ends such a wait on an interrupt. An attempt that
   exceeds its limit fails and the step retries it; the client's own retries
   are off. When the turn's time is up the call is ended and the turn is

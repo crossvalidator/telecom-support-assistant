@@ -66,8 +66,9 @@ other model stalled, including the larger Qwen model on the same provider.
 This showed a gap in the system. A turn's time limit is checked between model
 calls, not during one. While a call was stalled the turn stayed recorded as
 running and the conversation's next message waited behind it. Nothing was
-charged or written wrongly. This was fixed after these runs: a stalled call
-is now abandoned at a time limit and the turn ends when its own time is up
+charged or written wrongly. This was fixed on 23 December 2026, after these
+runs: a stalled call is now abandoned at a time limit and the turn ends when
+its own time is up
 ([bugfixes.md](../bugfixes.md), number 4).
 
 ## Usage and cost
