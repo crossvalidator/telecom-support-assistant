@@ -73,7 +73,7 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.usage import RunUsage, UsageLimits
 
 from .. import conversations, events, signals
-from ..config import settings
+from ..config import SCRIPTED_MODEL, settings
 from ..observability import logs
 from . import citations, fake_model, instructions, statements
 from .tools import Deps, tools, transfer_to_human_agents
@@ -416,7 +416,7 @@ def build_model() -> Interruptible:
 
 
 def model_name() -> str:
-    return "fake-agent" if settings.model_agent == "fake" else settings.model_agent
+    return SCRIPTED_MODEL if settings.model_agent == "fake" else settings.model_agent
 
 
 try:

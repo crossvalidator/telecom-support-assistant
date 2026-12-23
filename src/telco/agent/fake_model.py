@@ -35,7 +35,7 @@ from dbos import DBOS
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
-from ..config import settings
+from ..config import SCRIPTED_MODEL, settings
 from .statements import MARKER
 
 RETRY_FEEDBACK = "<pyai:retry_feedback>"
@@ -340,4 +340,4 @@ def payment_outcome(found: dict[str, Any]) -> list[str]:
 
 
 def build() -> FunctionModel:
-    return FunctionModel(stream_function=agent, model_name="fake-agent")
+    return FunctionModel(stream_function=agent, model_name=SCRIPTED_MODEL)

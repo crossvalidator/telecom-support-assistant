@@ -7,6 +7,7 @@ import sys
 
 import pytest
 
+from telco.config import SCRIPTED_MODEL
 from telco.evals import checks as c
 from telco.evals import run as evals
 from telco.scenarios import SCENARIOS, Scenario
@@ -17,7 +18,7 @@ async def test_the_scripted_model_passes_every_scenario(api, knowledge, name):
     record = await evals.play_once(api, "test", name, SCENARIOS[name], 1)
     assert record["outcome"] == "passed", (record["problem"], [check for check in record["checks"] if not check["passed"]])
     # The record holds what a later reading needs: the rules to judge, the usage, the turns' times and the events.
-    assert record["rules"] == list(SCENARIOS[name].rules) and record["model"] == "fake-agent"
+    assert record["rules"] == list(SCENARIOS[name].rules) and record["model"] == SCRIPTED_MODEL
     assert record["usage"]["model_calls"] >= 1 and record["turn_seconds"] and record["events"]
     json.dumps(record)  # plain data
 
@@ -99,3 +100,18 @@ async def test_the_terminal_client_plays_the_same_scenarios(api, stack):
     assert client.returncode == 0, shown
     assert "I'm C1002 and I want to pay my overdue bill" in shown and "approve with method 1" in shown
     assert "bill B1005 is Paid" in shown and "To see what was recorded: make show what=conversation id=" in shown
+
+
+def test_an_interrupt_must_cut_a_real_models_reply_short():
+    def played(model, *statuses):
+        return c.Played(conversations=[{"turns": [{"status": status, "model": model} for status in statuses]}])
+
+    check = c.interrupted_then_answered().run
+    # A real model's reply takes seconds, so one that finished was not interrupted.
+    assert check(played("anthropic:claude-haiku-5-5", "cancelled", "completed")) is None
+    assert check(played("anthropic:claude-haiku-5-5", "completed", "completed")) == "the first turn was completed, not interrupted"
+    # The scripted model's reply is over in milliseconds; the interrupt may arrive after it.
+    assert check(played(SCRIPTED_MODEL, "completed", "completed")) is None
+    assert check(played(SCRIPTED_MODEL, "cancelled", "completed")) is None
+    # Whatever the model, the question asked after the interrupt must be answered.
+    assert check(played(SCRIPTED_MODEL, "cancelled", "failed")) == "turn statuses were ['cancelled', 'failed']"

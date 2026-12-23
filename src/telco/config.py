@@ -8,6 +8,10 @@ from pathlib import Path
 from typing import Any
 
 
+# The name recorded on a turn that the scripted model answered.
+SCRIPTED_MODEL = "fake-agent"
+
+
 @dataclass(frozen=True)
 class Settings:
     # Our tables (schemas telecom and support) and DBOS's own (schema dbos) share this database.

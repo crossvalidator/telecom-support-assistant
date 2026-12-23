@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from ..config import SCRIPTED_MODEL
+
 
 @dataclass
 class Played:
@@ -45,11 +47,23 @@ def every_turn_completed() -> Check:
 
 
 def interrupted_then_answered() -> Check:
-    """The first turn was interrupted, or had already finished when the interrupt arrived; the rest completed."""
+    """The first turn was cut short by the interrupt, and every turn after it completed.
+
+    A real model takes seconds to write a reply, so the interrupt lands in
+    the middle of it and the turn must end as cancelled. The scripted model
+    writes its whole reply in milliseconds, so the interrupt may find it
+    already finished; for that model alone, a completed first turn is accepted.
+    """
 
     def run(played: Played) -> str | None:
-        statuses = [turn["status"] for turn in played.turns]
-        if not statuses or statuses[0] not in ("cancelled", "completed") or any(status != "completed" for status in statuses[1:]):
+        turns = played.turns
+        statuses = [turn["status"] for turn in turns]
+        if not turns:
+            return "no turns"
+        allowed = ("cancelled", "completed") if turns[0]["model"] == SCRIPTED_MODEL else ("cancelled",)
+        if statuses[0] not in allowed:
+            return f"the first turn was {statuses[0]}, not interrupted"
+        if any(status != "completed" for status in statuses[1:]):
             return f"turn statuses were {statuses}"
         return None
 
