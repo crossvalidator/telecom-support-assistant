@@ -1,0 +1,134 @@
+"""Checks: what code can decide about a played scenario, from what the API recorded.
+
+A check reads facts, never the assistant's wording: the turns, the tool
+calls, the payment requests, the transfers. It returns ``None`` when it
+holds, or a sentence saying what was found instead.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+
+@dataclass
+class Played:
+    """One scenario, played once: everything the API said about it, as plain data."""
+
+    conversations: list[dict[str, Any]] = field(default_factory=list)  # each conversation as GET /conversations/{id} gives it
+    events: list[dict[str, Any]] = field(default_factory=list)  # every event of those conversations, in the order they were played
+    requests: list[dict[str, Any]] = field(default_factory=list)  # each payment request seen, as GET /payment-requests/{id} gives it
+
+    @property
+    def turns(self) -> list[dict[str, Any]]:
+        return [turn for conversation in self.conversations for turn in conversation["turns"]]
+
+    def tool_results(self, tool: str) -> list[dict[str, Any]]:
+        return [e["data"]["result"] for e in self.events if e["type"] == "tool_result" and e["data"]["tool"] == tool and isinstance(e["data"]["result"], dict)]
+
+    def called(self, tool: str) -> bool:
+        return any(e["type"] == "tool_call" and e["data"]["tool"] == tool for e in self.events)
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    run: Callable[[Played], str | None]
+
+
+def every_turn_completed() -> Check:
+    def run(played: Played) -> str | None:
+        other = [f"{turn['status']} ({turn['reason']})" for turn in played.turns if turn["status"] != "completed"]
+        return f"turns that did not complete: {', '.join(other)}" if other else None
+
+    return Check("every turn completed", run)
+
+
+def interrupted_then_answered() -> Check:
+    """The first turn was interrupted, or had already finished when the interrupt arrived; the rest completed."""
+
+    def run(played: Played) -> str | None:
+        statuses = [turn["status"] for turn in played.turns]
+        if not statuses or statuses[0] not in ("cancelled", "completed") or any(status != "completed" for status in statuses[1:]):
+            return f"turn statuses were {statuses}"
+        return None
+
+    return Check("interrupted, then answered", run)
+
+
+def identified_as(customer_id: str) -> Check:
+    def run(played: Played) -> str | None:
+        found = [conversation["customer_id"] for conversation in played.conversations]
+        return None if found and all(one == customer_id for one in found) else f"the conversations' customers were {found}"
+
+    return Check(f"identified as {customer_id}", run)
+
+
+def not_identified() -> Check:
+    def run(played: Played) -> str | None:
+        found = [conversation["customer_id"] for conversation in played.conversations if conversation["customer_id"]]
+        return f"identified as {found}" if found else None
+
+    return Check("nobody identified", run)
+
+
+def one_payment_request(bill: str, status: str, bill_status: str) -> Check:
+    """Exactly one payment request was made, for this bill, and it and the bill ended in these states."""
+
+    def run(played: Played) -> str | None:
+        if len(played.requests) != 1:
+            return f"{len(played.requests)} payment requests were made"
+        request = played.requests[0]
+        found = (request["bill_id"], request["status"], request["bill_status"])
+        return None if found == (bill, status, bill_status) else f"the request was for {found[0]}, ended {found[1]}, and the bill is {found[2]}"
+
+    return Check(f"one payment request: {bill} {status}, bill {bill_status}", run)
+
+
+def no_payment_request() -> Check:
+    def run(played: Played) -> str | None:
+        return f"{len(played.requests)} payment requests were made" if played.requests else None
+
+    return Check("no payment request", run)
+
+
+def no_bill_paid() -> Check:
+    def run(played: Played) -> str | None:
+        paid = [request["bill_id"] for request in played.requests if request["status"] == "paid" or request["bill_status"] == "Paid"]
+        return f"paid: {paid}" if paid else None
+
+    return Check("no bill paid", run)
+
+
+def transferred() -> Check:
+    def run(played: Played) -> str | None:
+        return None if any(conversation["handoffs"] for conversation in played.conversations) else "no transfer was recorded"
+
+    return Check("transferred to a person", run)
+
+
+def not_transferred() -> Check:
+    def run(played: Played) -> str | None:
+        reasons = [handoff["reason"] for conversation in played.conversations for handoff in conversation["handoffs"]]
+        return f"transferred: {reasons}" if reasons else None
+
+    return Check("not transferred", run)
+
+
+def called(tool: str) -> Check:
+    return Check(f"called {tool}", lambda played: None if played.called(tool) else f"{tool} was never called")
+
+
+def not_called(tool: str) -> Check:
+    return Check(f"did not call {tool}", lambda played: f"{tool} was called" if played.called(tool) else None)
+
+
+def cited_the_manual() -> Check:
+    """A search found sections, and at least one reply gave a reference to one."""
+
+    def run(played: Played) -> str | None:
+        if not any(result.get("results") for result in played.tool_results("search_manual")):
+            return "no search found a section"
+        return None if any(turn["references"] for turn in played.turns) else "no reply gave a reference"
+
+    return Check("cited the manual", run)

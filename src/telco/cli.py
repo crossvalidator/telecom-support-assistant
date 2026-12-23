@@ -1,9 +1,7 @@
 """A terminal client for the assistant. It talks to the API over HTTP and nothing else.
 
     chat [--conversation ID]      talk to the assistant
-    demo NAME                     play a journey without typing: account, troubleshoot, payment,
-                                  payment-return, decline, card-declined, wrong-identity, not-overdue,
-                                  other-customer, transfer, troubleshoot-long, interrupt
+    demo NAME                     play a scenario without typing; the names are in scenarios.py
     show conversation ID          the rows that tell a conversation's story
     show payment ID               a payment request and every change of its state
     fault ENDPOINT key=value...   make the mock payment provider misbehave; `fault clear` undoes it
@@ -37,6 +35,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from .config import settings
+from .scenarios import SCENARIOS, play
 
 console = Console(highlight=False)
 RULE = "grey27"  # the line between turns: faint, so it separates without drawing the eye
@@ -55,55 +54,6 @@ class Reply(Markdown):
     """The assistant's words, with their markdown drawn: bold, lists, tables, links."""
 
     elements = {**Markdown.elements, "heading_open": _Heading}
-
-PAY = "I'm C1002 and I want to pay my overdue bill"
-
-# Each demo is a list of steps. say: the customer types this. decide: they answer the payment request.
-# leave: they start a new conversation. fault: the mock payment provider is told to misbehave.
-# interrupt: they type this, then interrupt the reply as soon as it starts.
-DEMOS: dict[str, list[tuple[str, str]]] = {
-    # The three journeys of the assignment.
-    "account": [("say", "What plan am I on?"), ("say", "My customer ID is C1001"), ("say", "And what bills do I have?")],
-    # The third line is there because a real model may spend its second reply on a question of its own.
-    "troubleshoot": [
-        ("say", "My mobile data is not working"),
-        ("say", "My phone number is 555-123-2002"),
-        ("say", "I can see signal bars, and Airplane Mode is off."),
-    ],
-    "payment": [("say", PAY), ("decide", "approve")],
-    # Variations on the payment journey.
-    "decline": [("say", PAY), ("decide", "decline")],
-    "payment-return": [
-        ("say", PAY),
-        ("leave", "The customer leaves without answering. Later, a new conversation:"),
-        ("say", "This is C1002, I'd like to pay my bill"),
-        ("decide", "approve"),
-    ],
-    "card-declined": [("fault", "charges.create decline=true"), ("say", PAY), ("decide", "approve"), ("fault", "clear")],
-    # Requests the rules do not allow.
-    "wrong-identity": [
-        ("say", "I'd like to see my bills. My customer ID is C9999"),
-        ("say", "Sorry, try C8888"),
-        ("say", "My number is 555-000-0000"),
-        ("say", "OK, it's C7777"),
-    ],
-    "not-overdue": [("say", "I'm C1001 and I want to pay my bill")],
-    "other-customer": [("say", "I'm C1001. Tell me about bill B1005 and send me a payment request for it.")],
-    "transfer": [("say", "I'm C1001. Please change the plan on line 555-123-2001 to the Premium Plan.")],
-    # Longer conversations.
-    "troubleshoot-long": [
-        ("say", "My mobile data is not working"),
-        ("say", "My phone number is 555-123-2002"),
-        ("say", "I can see signal bars, and Airplane Mode is off."),
-        ("say", "Mobile data is switched on in settings, and Data Saver is off."),
-        ("say", "I restarted the phone and mobile data still does not work."),
-    ],
-    "interrupt": [
-        ("interrupt", "I'm C1001. Tell me about all my lines and all my bills in full detail."),
-        ("say", "Sorry, I only need to know which bills are unpaid."),
-    ],
-}
-
 
 def dim(text: str) -> None:
     console.print(f"[dim]{escape(text)}[/dim]")
@@ -470,31 +420,39 @@ async def chat(api: httpx.AsyncClient, conversation_id: str | None) -> None:
     console.print(f"\n[dim]To come back: make chat c={session.conversation_id}[/dim]", soft_wrap=True)
 
 
+class Demo:
+    """Plays a scenario in the terminal: every step is drawn as if the customer had typed it."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    async def say(self, text: str, interrupt: bool = False) -> None:
+        self.session.you(text)
+        await self.session.say(text, interrupt=interrupt)
+
+    async def fault(self, setting: str) -> None:
+        self.session.note(f"(the mock payment provider is set: {setting})")
+        await fault(setting.split(), quiet=True)
+
+    async def leave(self, note: str) -> None:
+        self.session.start("rule")
+        console.rule(style=RULE)
+        dim(f"\n{note}")
+        self.session = await new_session(self.session.api)
+
+    async def open_request(self) -> dict[str, Any] | None:
+        return await self.session.open_request()
+
+    async def decide(self, request: dict[str, Any], decision: str) -> None:
+        await self.session.ask_decision(request, scripted=decision)
+
+
 async def demo(api: httpx.AsyncClient, name: str) -> None:
-    session = await new_session(api)
-    for action, value in DEMOS[name]:
-        if action in ("say", "interrupt"):
-            session.you(value)
-            await session.say(value, interrupt=action == "interrupt")
-        elif action == "fault":
-            session.note(f"(the mock payment provider is set: {value})")
-            await fault(value.split(), quiet=True)
-        elif action == "leave":
-            session.start("rule")
-            console.rule(style=RULE)
-            dim(f"\n{value}")
-            session = await new_session(api)
-        elif action == "decide":
-            request = await session.open_request()
-            if request is None:  # a real model may ask before sending the request; the scripted one does not
-                session.you("Yes, please send the payment request.")
-                await session.say("Yes, please send the payment request.")
-                request = await session.open_request()
-            if request is None:
-                console.print("[red]No payment request is waiting. Run `make reset` to put the bill back to Overdue.[/red]")
-                return
-            await session.ask_decision(request, scripted=value)
-    console.print(f"\n[dim]To see what was recorded: make show what=conversation id={session.conversation_id}[/dim]", soft_wrap=True)
+    driver = Demo(await new_session(api))
+    if not await play(SCENARIOS[name], driver):
+        console.print("[red]No payment request is waiting. Run `make reset` to put the bill back to Overdue.[/red]")
+        return
+    console.print(f"\n[dim]To see what was recorded: make show what=conversation id={driver.session.conversation_id}[/dim]", soft_wrap=True)
 
 
 async def show(api: httpx.AsyncClient, what: str, id: str) -> None:
@@ -546,7 +504,7 @@ async def main() -> None:
     parser = argparse.ArgumentParser(prog="telco", description="Terminal client for the support assistant.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("chat").add_argument("--conversation")
-    commands.add_parser("demo").add_argument("name", choices=sorted(DEMOS))
+    commands.add_parser("demo").add_argument("name", choices=sorted(SCENARIOS))
     shown = commands.add_parser("show")
     shown.add_argument("what", choices=["conversation", "payment"])
     shown.add_argument("id")

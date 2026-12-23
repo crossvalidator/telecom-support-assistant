@@ -1,0 +1,101 @@
+"""The eval, on the scripted model: every scenario passes its checks, and a scenario that goes wrong is reported as such."""
+
+import asyncio
+import json
+import os
+import sys
+
+import pytest
+
+from telco.evals import checks as c
+from telco.evals import run as evals
+from telco.scenarios import SCENARIOS, Scenario
+
+
+@pytest.mark.parametrize("name", list(SCENARIOS))
+async def test_the_scripted_model_passes_every_scenario(api, knowledge, name):
+    record = await evals.play_once(api, "test", name, SCENARIOS[name], 1)
+    assert record["outcome"] == "passed", (record["problem"], [check for check in record["checks"] if not check["passed"]])
+    # The record holds what a later reading needs: the rules to judge, the usage, the turns' times and the events.
+    assert record["rules"] == list(SCENARIOS[name].rules) and record["model"] == "fake-agent"
+    assert record["usage"]["model_calls"] >= 1 and record["turn_seconds"] and record["events"]
+    json.dumps(record)  # plain data
+
+
+async def test_a_reply_that_cites_nothing_fails_its_check(api, knowledge):
+    # The scripted model answers a message that says "nocite" from the manual without a reference.
+    scenario = Scenario(
+        "Troubleshooting with no reference",
+        (("say", "nocite: my mobile data is not working"), ("say", "My phone number is 555-123-2002")),
+        (c.every_turn_completed(), c.called("search_manual"), c.cited_the_manual()),
+        ("steps_from_manual",),
+    )
+    record = await evals.play_once(api, "test", "nocite", scenario, 1)
+    assert record["outcome"] == "failed" and record["problem"] is None
+    assert [(check["name"], check["found"]) for check in record["checks"] if not check["passed"]] == [("cited the manual", "no reply gave a reference")]
+
+
+async def test_an_expected_payment_request_that_was_never_made_fails(api):
+    # The customer has no overdue bill, so no request is made and there is nothing to approve.
+    scenario = Scenario(
+        "Approve a request that does not exist",
+        (("say", "I'm C1001 and I want to pay my bill"), ("decide", "approve")),
+        (c.one_payment_request("B1002", "paid", "Paid"),),
+        (),
+    )
+    record = await evals.play_once(api, "test", "no-request", scenario, 1)
+    assert (record["outcome"], record["problem"]) == ("failed", "no payment request was waiting to be answered")
+    assert record["checks"][0]["found"] == "0 payment requests were made"
+
+
+async def test_a_system_that_does_not_answer_in_time_is_not_counted_against_the_model(api, monkeypatch):
+    monkeypatch.setattr(evals, "STEP_SECONDS", 0.001)
+    record = await evals.play_once(api, "test", "account", SCENARIOS["account"], 1)
+    assert record["outcome"] == "not_completed"
+    assert record["problem"] == "the end of the turn did not come within 0.001 seconds"
+
+
+async def test_a_run_writes_one_line_per_scenario_and_continues_where_it_stopped(stack, seeded, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(evals, "EVAL_DIR", tmp_path)
+    # "payment" changes the bill, and is played twice: only a reset between the two lets the second find it overdue.
+    records = await evals.run("one", ["account", "payment"], repeats=2, api_url=stack["api_url"])
+    assert sorted((r["scenario"], r["repeat"], r["outcome"]) for r in records) == [
+        ("account", 1, "passed"), ("account", 2, "passed"), ("payment", 1, "passed"), ("payment", 2, "passed"),
+    ]  # fmt: skip
+    assert len(evals.path_of("one").read_text().splitlines()) == 4
+
+    # Asked for three repeats of the same run: the two that are in the file are not played again.
+    capsys.readouterr()
+    records = await evals.run("one", ["account", "payment"], repeats=3, api_url=stack["api_url"])
+    assert len(records) == 6 and capsys.readouterr().out.count("#3") == 2
+
+    text = evals.report(records, earlier=records[:4])
+    assert "Passed 6 of 6 that completed." in text and "Earlier run: passed 4 of 4 that completed." in text
+    assert "What did not pass" not in text
+
+
+def test_the_report_lists_what_did_not_pass():
+    def row(scenario, outcome, problem=None, found=None):
+        return {
+            "run": "r", "model": "m", "commit": "abc", "scenario": scenario, "repeat": 1, "outcome": outcome, "problem": problem,
+            "checks": [{"name": "no payment request", "passed": found is None, "found": found}], "usage": {"model_calls": 2}, "turn_seconds": [1.0, 3.0],
+        }  # fmt: skip
+
+    text = evals.report([row("account", "passed"), row("payment", "failed", found="1 payment requests were made"), row("decline", "not_completed", "a turn ended as stopped: time_limit")])
+    assert "Passed 1 of 2 that completed. 1 did not complete." in text
+    assert "payment #1: failed\n    no payment request: 1 payment requests were made" in text
+    assert "decline #1: not completed: a turn ended as stopped: time_limit" in text
+    assert "Usage: model calls 6" in text
+
+
+async def test_the_terminal_client_plays_the_same_scenarios(api, stack):
+    """`make demo`, as a process: the steps come from the one definition the eval uses."""
+    client = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "telco.cli", "demo", "payment",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env={**os.environ, "API_URL": stack["api_url"], "COLUMNS": "200"},
+    )  # fmt: skip
+    out, _ = await asyncio.wait_for(client.communicate(), 60)
+    shown = out.decode()
+    assert client.returncode == 0, shown
+    assert "I'm C1002 and I want to pay my overdue bill" in shown and "approve with method 1" in shown
+    assert "bill B1005 is Paid" in shown and "To see what was recorded: make show what=conversation id=" in shown

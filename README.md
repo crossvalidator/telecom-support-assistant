@@ -52,8 +52,8 @@ MODEL_AGENT=openrouter:qwen/qwen4-35b-a3b
 OPENROUTER_API_KEY=
 ```
 
-Each of these is the smaller model from its provider. Running all twelve demos
-costs about one cent in total on any one of them.
+Each of these is the smaller model from its provider. Running the twelve demos
+that existed on 10 December cost about one cent in total on any one of them.
 
 The larger models `anthropic:claude-sonnet-5-5`, `openai:gpt-6.2-sol` and
 `openrouter:qwen/qwen3.8-2.4t-a95b` have also been run on every demo, at
@@ -93,7 +93,8 @@ exist. Ctrl+C interrupts a reply and `/quit` leaves.
 Everything else:
 
 ```
-make test     # all 124 tests, about three minutes
+make test     # all 156 tests, about three and a half minutes
+make eval     # play every scenario and check it; with a real model set, this costs money (see EXAMPLES.md)
 make reset    # put the data back to its starting state (run between payment demos)
 make down     # stop everything
 ```

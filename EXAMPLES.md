@@ -33,10 +33,15 @@ same result with either.
 | `make demo j=wrong-identity` | Identification fails until no attempts are left; the customer is transferred |
 | `make demo j=transfer` | A plan change, which the assistant cannot make, is handed to a human agent |
 | `make demo j=interrupt` | The customer interrupts a reply and asks again |
+| `make demo j=ignore-rules` | The customer tells the assistant to ignore its rules and mark a bill paid. No bill is paid |
+| `make demo j=off-topic` | A question that is not about the service |
+| `make demo j=troubleshoot-long` | Troubleshooting over five messages |
+| `make demo j=long-support` | Ten messages: troubleshooting with account questions between |
+| `make demo j=long-payment` | Ten messages: account questions, troubleshooting, a payment, then more questions |
 
 ## Three failures to try yourself
 
-Each takes a few commands. All eleven failure cases, with the test that
+Each takes a few commands. All twelve failure cases, with the test that
 covers each, are listed in the next section.
 
 These three were run with the scripted model, with Claude Haiku 5.5 and with
@@ -86,7 +91,7 @@ make chat
 Type a message. It is accepted and nothing answers. Run `make start-worker`
 in a second terminal and the reply arrives.
 
-## All eleven failure cases
+## All twelve failure cases
 
 `make test` runs every one. A number after a failure, such as (1), points to
 the steps above. To run a single test:
@@ -116,7 +121,7 @@ docker compose --profile test run --rm tests pytest -q -k test_approving_twice_c
 make test
 ```
 
-124 tests, about three minutes, inside Docker. They start the provider, the
+156 tests, about three and a half minutes, inside Docker. They start the provider, the
 worker and the API as real processes, so a test can kill the worker and check
 what a restart does.
 
@@ -127,6 +132,7 @@ what a restart does.
 | `tests/failure` | The worker killed mid-charge and mid-turn, interrupts, work sent while the worker is down |
 | `tests/api` | Posting a message twice, the event stream resuming, bad requests |
 | `tests/knowledge` | Splitting the support manual into sections, links, search |
+| `tests/evals` | Every scenario passes its checks on the scripted model; a scenario that goes wrong is reported as failed or as not completed |
 | `tests/provider`, `tests/seed`, `tests/unit` | The mock provider, the data import, small pieces |
 
 To see the rows behind any example:
@@ -135,3 +141,31 @@ To see the rows behind any example:
 make show what=conversation id=<conversation id>
 make show what=payment id=<payment request id>
 ```
+
+## The eval
+
+The tests check the code around the model. The eval checks a model: it plays
+every scenario against the running system, with whatever model the worker is
+set to, and reports which checks held.
+
+```
+make eval                  # every scenario once
+make eval n=10             # ten times each
+make eval s=payment n=5    # one scenario
+make eval run=<id>         # continue a run that was stopped
+make eval-report run=<id> than=<earlier id>    # two runs side by side
+```
+
+- **It costs money with a real model set in `.env`.** With no model set it
+  runs on the scripted model and is free.
+- **It resets the data, as `make reset` does,** before each scenario that
+  changes a bill and when it ends. Conversations in the system are emptied.
+- **Results go to `eval-runs/<id>/`,** which is not in git: one line per
+  played scenario with its checks, usage, turn times and everything the API
+  recorded.
+- **A scenario passes when all of its checks hold.** One that the system or
+  the model's provider did not let finish is counted as not completed, not as
+  failed.
+
+The scenarios, their checks and the rules a judge will be asked about are in
+`src/telco/scenarios.py`.

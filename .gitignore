@@ -1,5 +1,6 @@
 # Run-time output
 logs/
+eval-runs/
 
 # Secrets and local settings
 .env

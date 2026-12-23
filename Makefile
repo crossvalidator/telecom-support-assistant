@@ -1,4 +1,4 @@
-.PHONY: up down test reset ingest search chat demo show fault psql logs kill-worker start-worker
+.PHONY: up down test reset ingest search chat demo eval eval-report show fault psql logs kill-worker start-worker
 
 up:        ## build the image and start everything: Postgres, Redis, the mock payment provider, the worker, the API
 	@docker compose up -d --build --wait postgres redis provider worker api || { \
@@ -24,8 +24,14 @@ search:    ## search the manual, e.g. make search q="my internet is slow abroad"
 chat:      ## talk to the assistant; make chat c=<conversation id> returns to an earlier conversation
 	@docker compose --profile cli run --rm --no-deps cli chat $(if $(c),--conversation $(c))
 
-demo:      ## play a journey without typing: make demo j=account | troubleshoot | payment | decline | payment-return | card-declined | wrong-identity | not-overdue | other-customer | transfer | troubleshoot-long | interrupt
+demo:      ## play a scenario without typing: make demo j=payment ; the names are in src/telco/scenarios.py
 	@docker compose --profile cli run --rm --no-deps cli demo $(j)
+
+eval:      ## play every scenario against the running system and check it: make eval n=10 ; one scenario: make eval s=payment ; continue a run: make eval run=<id>. Resets the data, as make reset does
+	@EVAL_COMMIT=$$(git describe --always --dirty 2>/dev/null) docker compose --profile eval run --rm --no-deps eval python -m telco.evals.run $(if $(n),--repeats $(n)) $(if $(s),--scenario $(s)) $(if $(run),--run $(run))
+
+eval-report: ## show a run again, or beside an earlier one: make eval-report run=<id> than=<earlier id>
+	@docker compose --profile eval run --rm --no-deps eval python -m telco.evals.run report $(run) $(than)
 
 show:      ## the rows behind a conversation or a payment: make show what=conversation id=<id>
 	@docker compose --profile cli run --rm --no-deps cli show $(what) $(id)

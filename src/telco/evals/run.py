@@ -1,0 +1,257 @@
+"""Run the eval, or report on a run.
+
+    python -m telco.evals.run [--repeats N] [--scenario NAME ...] [--run ID]
+    python -m telco.evals.run report RUN [EARLIER_RUN]
+
+A run plays every scenario ``N`` times against the running system, whatever
+model its worker is set to, and checks each one. It writes one line per
+played scenario to ``EVAL_DIR/<run>/conversations.jsonl``: the checks, the
+usage, and everything the API recorded, so a played scenario can be read or
+judged later without playing it again. That folder is run-time output, like
+the logs, and is not in git.
+
+Before each scenario that changes data, and at the start and end of the run,
+the data is put back to its seed state, exactly as `make reset` does: the
+conversations in the system are emptied. Scenarios that only read are played
+several at a time.
+
+A run that was stopped can be continued with ``--run ID``: what is already in
+its file is not played again.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import statistics
+import sys
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from .. import db, seed
+from ..config import settings
+from ..scenarios import SCENARIOS, Scenario, play
+from .player import NotCompleted, Player
+
+VERSION = 1
+EVAL_DIR = Path(os.environ.get("EVAL_DIR", "eval-runs"))
+# How long the eval waits for one step of a scenario: a turn, or a payment and the turn that follows it.
+STEP_SECONDS = float(os.environ.get("EVAL_STEP_SECONDS", "300"))
+# Scenarios that only read are played this many at a time.
+PARALLEL = int(os.environ.get("EVAL_PARALLEL", "4"))
+# A turn that ended for one of these reasons says the system or the model's provider failed, not that the model chose badly.
+NOT_THE_MODEL = {"time_limit", "agent_error"}
+
+
+def new_run_id() -> str:
+    return f"{datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
+
+
+def path_of(run: str) -> Path:
+    return EVAL_DIR / run / "conversations.jsonl"
+
+
+def read(run: str) -> list[dict[str, Any]]:
+    file = path_of(run)
+    if not file.exists():
+        sys.exit(f"no such run: {file}")
+    return [json.loads(line) for line in file.read_text().splitlines() if line.strip()]
+
+
+# ---------------------------------------------------------------- playing
+
+
+async def reset() -> None:
+    """Seed data, no conversations, no payment requests, and a mock provider with no charges or faults: what `make reset` does."""
+    await seed.seed(reset=True)
+    async with httpx.AsyncClient(base_url=settings.provider_base_url, timeout=10) as provider:
+        (await provider.post("/admin/reset")).raise_for_status()
+
+
+async def play_once(api: httpx.AsyncClient, run: str, name: str, scenario: Scenario, repeat: int) -> dict[str, Any]:
+    """Play one scenario and check it. Never raises: whatever went wrong is in the record."""
+    started, clock = datetime.now(timezone.utc), time.monotonic()
+    player = Player(api, STEP_SECONDS)
+    problem: str | None = None
+    try:
+        await player.start()
+        if not await play(scenario, player):
+            problem = "no payment request was waiting to be answered"
+    except NotCompleted as stopped:
+        problem = str(stopped)
+    except httpx.HTTPError as error:
+        problem = f"the API could not be reached: {type(error).__name__}"
+    try:
+        played = await player.played()
+    except (httpx.HTTPError, ValueError) as error:
+        problem = problem or f"what was recorded could not be read: {type(error).__name__}"
+        played = None
+
+    checks: list[dict[str, Any]] = []
+    turns: list[dict[str, Any]] = played.turns if played else []
+    if played:
+        for check in scenario.checks:
+            found = check.run(played)
+            checks.append({"name": check.name, "passed": found is None, "found": found})
+    broken = [f"{turn['status']}: {turn['reason']}" for turn in turns if turn["reason"] in NOT_THE_MODEL]
+    if problem is None and broken:
+        problem = f"a turn ended as {broken[0]}"
+    # No payment request to answer is the model's doing; anything else that stopped the scenario is not.
+    if problem and not problem.startswith("no payment request"):
+        outcome = "not_completed"
+    else:
+        outcome = "passed" if problem is None and all(check["passed"] for check in checks) else "failed"
+
+    usage: dict[str, int] = {}
+    for turn in turns:
+        for key, value in (turn["usage"] or {}).items():
+            usage[key] = usage.get(key, 0) + (value or 0)
+    return {
+        "v": VERSION,
+        "run": run,
+        "scenario": name,
+        "repeat": repeat,
+        "commit": os.environ.get("EVAL_COMMIT") or None,
+        "model": next((turn["model"] for turn in turns if turn["model"]), None),
+        "started_at": started.isoformat(),
+        "seconds": round(time.monotonic() - clock, 3),
+        "outcome": outcome,
+        "problem": problem,
+        "checks": checks,
+        "rules": list(scenario.rules),
+        "usage": usage,
+        "turn_seconds": [_seconds(turn) for turn in turns if turn["finished_at"]],
+        "conversations": played.conversations if played else [],
+        "requests": played.requests if played else [],
+        "events": played.events if played else player.events,
+    }
+
+
+def _seconds(turn: dict[str, Any]) -> float:
+    """From the message being accepted to the turn's end, so time spent waiting in the queue counts."""
+    return round((datetime.fromisoformat(turn["finished_at"]) - datetime.fromisoformat(turn["created_at"])).total_seconds(), 3)
+
+
+async def run(run: str, names: list[str], repeats: int, api_url: str = settings.api_url) -> list[dict[str, Any]]:
+    file = path_of(run)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    done = {(record["scenario"], record["repeat"]) for record in read(run)} if file.exists() else set()
+    if done:
+        print(f"continuing run {run}: {len(done)} already played")
+
+    def keep(record: dict[str, Any]) -> None:
+        with file.open("a") as out:
+            out.write(json.dumps(record) + "\n")
+        mark = {"passed": "pass", "failed": "FAIL", "not_completed": "not completed"}[record["outcome"]]
+        print(f"  {record['scenario']} #{record['repeat']}: {mark}" + (f" ({record['problem']})" if record["problem"] else ""), flush=True)
+
+    limit = asyncio.Semaphore(PARALLEL)
+    async with httpx.AsyncClient(base_url=api_url, timeout=30) as api:
+        try:
+            await api.get("/health")
+        except httpx.TransportError:
+            sys.exit("The assistant is not running. Start it with: make up")
+
+        async def one(name: str, repeat: int) -> None:
+            async with limit:
+                keep(await play_once(api, run, name, SCENARIOS[name], repeat))
+
+        try:
+            for repeat in range(1, repeats + 1):
+                todo = [name for name in names if (name, repeat) not in done]
+                if not todo:
+                    continue
+                await reset()
+                await asyncio.gather(*(one(name, repeat) for name in todo if not SCENARIOS[name].changes_data))
+                for name in todo:
+                    if SCENARIOS[name].changes_data:
+                        await reset()
+                        await one(name, repeat)
+        finally:
+            await reset()
+            await db.close()
+    return read(run)
+
+
+# ---------------------------------------------------------------- reporting
+
+
+def report(records: list[dict[str, Any]], earlier: list[dict[str, Any]] | None = None) -> str:
+    if not records:
+        return "nothing was played"
+    first = records[0]
+    lines = [f"Run {first['run']}   model {first['model']}   commit {first['commit'] or 'unknown'}   {len(records)} played"]
+    if earlier:
+        lines.append(f"compared with run {earlier[0]['run']}   model {earlier[0]['model']}   commit {earlier[0]['commit'] or 'unknown'}")
+    lines.append("")
+
+    def tally(rows: list[dict[str, Any]], name: str) -> str:
+        mine = [row for row in rows if row["scenario"] == name]
+        if not mine:
+            return "-"
+        completed = [row for row in mine if row["outcome"] != "not_completed"]
+        text = f"{sum(row['outcome'] == 'passed' for row in completed)}/{len(completed)}"
+        return text + (f" (+{len(mine) - len(completed)} not completed)" if len(mine) != len(completed) else "")
+
+    names = [name for name in SCENARIOS if any(row["scenario"] == name for row in records)]
+    width = max(len(name) for name in names)
+    lines.append(f"{'scenario':<{width}}  {'passed':<24}" + (f"{'earlier':<24}" if earlier else "") + "typical turn  slowest turn")
+    for name in names:
+        seconds = [s for row in records if row["scenario"] == name for s in row["turn_seconds"]]
+        timing = f"{statistics.median(seconds):>11.1f}s  {max(seconds):>11.1f}s" if seconds else ""
+        lines.append(f"{name:<{width}}  {tally(records, name):<24}" + (f"{tally(earlier, name):<24}" if earlier else "") + timing)
+
+    completed = [row for row in records if row["outcome"] != "not_completed"]
+    passed = sum(row["outcome"] == "passed" for row in completed)
+    lines += ["", f"Passed {passed} of {len(completed)} that completed." + (f" {len(records) - len(completed)} did not complete." if len(records) != len(completed) else "")]
+    if earlier:
+        before = [row for row in earlier if row["outcome"] != "not_completed"]
+        lines.append(f"Earlier run: passed {sum(row['outcome'] == 'passed' for row in before)} of {len(before)} that completed.")
+    usage: dict[str, int] = {}
+    for row in records:
+        for key, value in row["usage"].items():
+            usage[key] = usage.get(key, 0) + value
+    if usage:
+        lines.append("Usage: " + ", ".join(f"{key.replace('_', ' ')} {value:,}" for key, value in usage.items()))
+
+    wrong = [row for row in records if row["outcome"] != "passed"]
+    if wrong:
+        lines += ["", "What did not pass:"]
+    for row in wrong:
+        lines.append(f"  {row['scenario']} #{row['repeat']}: {row['outcome'].replace('_', ' ')}" + (f": {row['problem']}" if row["problem"] else ""))
+        if row["outcome"] == "failed":
+            lines += [f"    {check['name']}: {check['found']}" for check in row["checks"] if not check["passed"]]
+    return "\n".join(lines)
+
+
+def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "report":
+        parser = argparse.ArgumentParser(prog="telco.evals.run report")
+        parser.add_argument("run")
+        parser.add_argument("earlier", nargs="?")
+        args = parser.parse_args(sys.argv[2:])
+        print(report(read(args.run), read(args.earlier) if args.earlier else None))
+        return 0
+
+    parser = argparse.ArgumentParser(prog="telco.evals.run", description="Play the scenarios against the running system and check them.")
+    parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--scenario", action="append", choices=sorted(SCENARIOS), help="only this scenario; may be given more than once")
+    parser.add_argument("--run", help="continue this run instead of starting a new one")
+    args = parser.parse_args()
+    run_id = args.run or new_run_id()
+    print(f"run {run_id}: {path_of(run_id)}")
+    records = asyncio.run(run(run_id, args.scenario or list(SCENARIOS), args.repeats))
+    print()
+    print(report(records))
+    return 0 if all(record["outcome"] == "passed" for record in records) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

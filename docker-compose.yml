@@ -120,6 +120,20 @@ services:
     depends_on:
       api: {condition: service_healthy}
 
+  # `make eval`. Plays the scenarios against the running API and worker, and writes what happened to ./eval-runs.
+  eval:
+    <<: *app
+    profiles: ["eval"]
+    command: python -m telco.evals.run
+    environment:
+      <<: *app-env
+      API_URL: http://api:8020
+      EVAL_DIR: /app/eval-runs
+      EVAL_COMMIT: ${EVAL_COMMIT:-}
+    volumes: ["./logs:/app/logs", "./eval-runs:/app/eval-runs"]
+    depends_on:
+      api: {condition: service_healthy}
+
   # `make test`. Uses the *_test databases, so it never touches demo data.
   tests:
     <<: *app

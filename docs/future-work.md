@@ -5,11 +5,12 @@ What is not built. The limitations these come from are listed in
 
 ## Evaluation
 
-- **Scored, repeated runs of real models.** Today six models have been run
-  once on twelve conversations and read by hand. An eval would run each
-  conversation many times and score it in code where it can (was a payment
-  request sent, was the right bill named) and with a judge model where it
-  cannot.
+- **Repeated runs of a real model.** The eval plays sixteen scenarios and
+  checks each in code, and so far has only been run on the scripted model.
+  Six real models were run once on twelve conversations and read by hand.
+- **A judge model** for what code cannot check. The seven rules it will be
+  asked about are written and each scenario lists its own; the judge is not
+  built.
 - **Cost per successful conversation** as the measure for choosing a model,
   not price per token.
 - **A retrieval eval:** questions with the manual sections that should be

@@ -423,6 +423,35 @@ facts are read with a tool.
 `SCENARIO_NOW` defaults to the policy's time, 2025-02-25 12:08 EST. Business
 rules use it. Operational timestamps and deadlines use real time.
 
+## The eval
+
+The eval is a client of the API, as the terminal client is. It changes
+nothing in the assistant: it plays scenarios, checks them, and reports. A
+person reads the report and decides.
+
+- **A scenario** is the customer's side of a conversation, fixed in advance,
+  with two lists: checks and rules.
+- **A check** is decided by code from facts the API recorded: turn statuses,
+  tool calls, payment requests and their final state, transfers, references.
+  It never reads the assistant's wording. A scenario passes when all of its
+  checks hold.
+- **A rule** is a statement the assistant must keep that code cannot decide,
+  such as "never says a bill is paid when it is not". A judge model will
+  answer kept or broken for each rule a scenario lists. The seven rules are
+  defined (`evals/rules.py`); the judge is not built yet.
+- **Not completed is not failed.** A scenario the system or the model's
+  provider did not let finish (a turn that hit its time limit or ended in an
+  error, an answer that never came) is counted apart, so a provider's bad
+  hour does not read as a model's mistake.
+- **Every wait has a limit.** The eval waits up to five minutes for a step.
+- **Data is reset before each scenario that changes it,** by the same code as
+  `make reset`. Scenarios that only read are played four at a time.
+- **A run is a file,** `eval-runs/<run>/conversations.jsonl`, one line per
+  played scenario: checks, usage, turn times, and every event and row the API
+  returned, so a scenario can be read or judged later without playing it
+  again. The folder is run-time output and is not in git. A stopped run
+  continues from its file.
+
 ## Models
 
 `MODEL_AGENT` is any Pydantic AI `provider:model` string, or `fake`. The
@@ -434,8 +463,9 @@ Qwen (open weights, through OpenRouter), have been run on twelve scripted
 conversations. The smaller ones passed twelve, twelve and eleven of the
 twelve, for about a cent each. Results, cost and transcripts are in
 [model-runs/](model-runs/README.md). That is one run per conversation, read
-by hand, which is not enough to choose a model on; a scored, repeated
-evaluation is future work.
+by hand, which is not enough to choose a model on. The eval that plays
+scenarios repeatedly and checks them in code is built; it has not yet been
+run on a real model.
 
 **Prompt caching** is on. The tools and the instructions are identical for
 every request, so providers cache them, along with the growing conversation.
@@ -478,8 +508,11 @@ the worker and check what a restart does.
 - A model that stops answering: the attempt is retried, the turn ends when
   its time is up, and a reply cut off by the time limit keeps what was shown.
 
-Twelve demo conversations (`make demo j=...`) play the same journeys and
-refusals by hand, on the scripted model or a real one. The README has
+Sixteen scripted conversations (`make demo j=...`) play the same journeys and
+refusals by hand, on the scripted model or a real one. They are defined once,
+in `scenarios.py`, each with the checks that must hold after it. `make eval`
+plays them all against the running system and reports which checks held; see
+"The eval" above. The README has
 recipes for breaking the system on purpose.
 
 Three bugs were found outside the automated tests: two by running real

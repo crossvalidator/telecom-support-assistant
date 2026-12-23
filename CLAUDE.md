@@ -41,4 +41,5 @@ code.
 ## Commands
 
 `make up`, `make test`, `make reset`, `make down`, `make chat`,
-`make demo j=payment`. All run in Docker.
+`make demo j=payment`, `make eval`. All run in Docker. `make eval` resets the
+data and, with a real model set in `.env`, makes paid model calls.
