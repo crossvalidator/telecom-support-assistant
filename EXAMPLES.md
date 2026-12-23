@@ -108,6 +108,7 @@ docker compose --profile test run --rm tests pytest -q -k test_approving_twice_c
 | Nobody answers a payment request | It expires and the bill is Overdue again | `test_a_request_nobody_answers_expires` |
 | The model cites a section the search did not return | The reply is sent back to the model | `test_a_reply_citing_a_section_that_was_not_retrieved_is_sent_back` |
 | The model never finishes a turn | The turn is stopped at its limit and the customer is told | `test_a_turn_that_never_finishes_is_stopped_at_its_limit` |
+| The model's provider stops answering | The attempt is abandoned and retried; the turn ends when its time is up and the next message is answered | `test_a_model_that_never_answers_ends_the_turn_when_its_time_is_up` |
 
 ## Tests
 

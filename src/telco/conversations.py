@@ -108,13 +108,16 @@ async def begin_turn(turn_id: str, model: str) -> dict[str, Any] | None:
 
 
 async def progress(turn_id: str) -> dict[str, Any]:
-    """How long the turn has run, and whether it has been asked to stop."""
+    """How long the turn has run, when it started (seconds since 1970), and whether it has been asked to stop."""
     row = await db.query_one(
-        "SELECT coalesce(extract(epoch FROM now() - started_at), 0)::float AS seconds, cancel_requested_at IS NOT NULL AS cancel "
+        "SELECT coalesce(extract(epoch FROM now() - started_at), 0)::float AS seconds, "
+        "extract(epoch FROM started_at)::float AS started, cancel_requested_at IS NOT NULL AS cancel "
         "FROM support.turns WHERE turn_id = %s",
         (turn_id,),
     )
-    return {"seconds": row["seconds"], "cancel": row["cancel"]} if row else {"seconds": 0.0, "cancel": False}
+    if row is None:
+        return {"seconds": 0.0, "started": None, "cancel": False}
+    return {"seconds": row["seconds"], "started": row["started"], "cancel": row["cancel"]}
 
 
 async def request_cancel(turn_id: str) -> dict[str, Any] | None:

@@ -15,6 +15,7 @@ Words that make it misbehave, for failure tests:
     flaky      the first attempt of the model call dies mid-sentence
     slow       the answer takes FAKE_SLOW_SECONDS to start
     silent     the model says nothing for ten times FAKE_SLOW_SECONDS, as a stalled provider does
+    hiccup     the same, but only on the first attempt of the model call
     stall      the reply after a payment request was started takes FAKE_SLOW_SECONDS
     drip       a long reply, one word at a time, taking FAKE_SLOW_SECONDS in all
     loop       it calls the same tool for ever
@@ -140,6 +141,10 @@ async def agent(messages: list[ModelMessage], info: AgentInfo) -> Out:
         await asyncio.sleep(settings.fake_slow_seconds)
     if "silent" in lowered and not seen.returns:
         await asyncio.sleep(settings.fake_slow_seconds * 10)
+    if "hiccup" in lowered and not seen.returns:
+        status = DBOS.step_status
+        if status is not None and not status.current_attempt:
+            await asyncio.sleep(settings.fake_slow_seconds * 10)
     if "stall" in lowered and seen.returns and seen.returns[-1][0] == "send_payment_request":
         await asyncio.sleep(settings.fake_slow_seconds)
     if "flaky" in lowered and not seen.returns:

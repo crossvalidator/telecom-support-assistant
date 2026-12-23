@@ -115,6 +115,22 @@ history is a separate record, kept for the model.
 Limits per turn: model calls, tool calls and wall-clock time. A turn that
 reaches one ends as `stopped`.
 
+**Time is enforced during a model call, not only between calls.** A provider
+can stop answering in the middle of a call, so two clocks run on every wait
+for the model, both for its answer to begin and for each piece of it:
+
+- **One attempt** has `MODEL_TIMEOUT_SECONDS` (60) from its start to the last
+  piece of its answer. An attempt that runs out fails and the step tries
+  again, as it does for any failed model call. The provider's client makes no
+  retries of its own, so the step is the only thing that retries.
+- **The turn** has `TURN_MAX_SECONDS` (120) from the moment it started. When
+  that passes, the call is ended where it is and the answer so far is saved
+  with a mark, exactly as an interrupt does it. The turn ends as `stopped`
+  with the reason `time_limit`, and keeps what the customer was shown.
+
+The turn's end is its start time on the turn's row plus the limit, so a
+worker that picks the turn up after a crash holds it to the same moment.
+
 ### Interrupting a turn
 
 The customer can interrupt the assistant at any moment (Ctrl+C in the CLI,
@@ -257,6 +273,8 @@ returns the open request instead of creating another.
 |---|---|---|
 | Customer decision | `PAYMENT_REQUEST_TTL`, default 24 hours | A scheduled sweep marks it `expired`. The decision endpoint also checks the time, so a late approval is refused even before the sweep runs |
 | One provider call | a few seconds | Retried with the same key, capped attempts |
+| One attempt at a model call | `MODEL_TIMEOUT_SECONDS`, default 60 | Abandoned and retried, capped attempts |
+| One turn | `TURN_MAX_SECONDS`, default 120 | The model call in progress is ended; the turn is `stopped` and the next message runs |
 | Provider retries used up | | Lookup by key, then a later round with the same key, capped rounds |
 | Rounds used up | | Provider says it never saw the charge: `failed`, nothing was charged. Provider could not be asked: `needs_attention` |
 | Approval recorded but its job never enqueued | 30 seconds | The sweep finds the approved request and starts the job |
@@ -318,6 +336,7 @@ The charge is one call with no separate hold, so there is little to undo.
 | Customer interrupts mid-reply | The reply stops; what was written stays in the conversation with a note; the next message carries on |
 | Worker dies mid-turn | The turn resumes on restart. Saved model and tool answers are read back, so no tool runs twice and no second payment request is made |
 | Model call fails part-way through a reply | Retried, capped. Watchers are told to discard the half reply |
+| Model stops answering in the middle of a call | The attempt is abandoned at its time limit and retried. When the turn's time is up it ends as `stopped`, and the conversation's next message is answered |
 | Customer's message posted twice | One turn |
 | Message posted while no worker is running | Accepted and queued; answered when a worker returns |
 
@@ -456,6 +475,8 @@ the worker and check what a restart does.
   stays connected.
 - Interrupts: mid-reply, before a tool runs, while queued, and Ctrl+C in the
   real client.
+- A model that stops answering: the attempt is retried, the turn ends when
+  its time is up, and a reply cut off by the time limit keeps what was shown.
 
 Twelve demo conversations (`make demo j=...`) play the same journeys and
 refusals by hand, on the scripted model or a real one. The README has
@@ -485,8 +506,10 @@ Each of these was taken knowingly.
   version would redact them.
 - The scripted model plays the journeys by keyword. It checks the code around
   the model, not a model's judgement; that needs scored evals on real models.
-- An interrupt stops a model call at once, but a single tool that is already
-  running finishes first. The tools here take milliseconds.
+- An interrupt or the turn's time limit stops a model call at once, but a
+  single tool that is already running finishes first, and so does the short
+  wait before a failed model call is retried. The tools here take
+  milliseconds and the waits a few seconds.
 - Stopping a model's stream early leans on one internal of the model library.
   It is in one place (`Interruptible` in `agent/turn.py`) and covered by tests.
 - A failed identification may be counted twice if the worker dies inside that

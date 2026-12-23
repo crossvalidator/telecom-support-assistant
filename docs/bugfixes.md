@@ -2,8 +2,8 @@
 
 Bugs that were seen going wrong while building this, not design choices that
 were later reversed. None was found by the automated tests: the first two
-appeared when real models were first run, the third when the project was set
-up on a clean machine.
+and the fourth appeared when real models were run, the third when the project
+was set up on a clean machine.
 
 ## 1. The event stream dropped when a conversation was quiet for five seconds
 
@@ -53,3 +53,25 @@ up on a clean machine.
   `.env` and the worker's log. Checked by hand, not by an automated test.
 - **Lesson:** "started" is not "ready". Try the setup on a clean machine,
   with the mistakes a new user would make.
+
+## 4. A provider that stopped answering held a turn open for minutes
+
+- **Seen:** in the six-model runs one provider stopped answering in the
+  middle of a model call, several times. The turn stayed `running` for
+  minutes and the conversation's next message waited behind it. Nothing was
+  charged or written wrongly.
+- **Cause:** two limits that did not limit. The turn's time limit was checked
+  only between model calls, so a call that never returned was never measured
+  against it. The model timeout was passed to the provider's client, which
+  applies it to the wait for each piece of an answer, not to the whole call,
+  and then retries twice on its own before the step's retries begin.
+- **Fix:** both limits are now enforced on every wait for the model, in the
+  place that already ends such a wait on an interrupt. An attempt that
+  exceeds its limit fails and the step retries it; the client's own retries
+  are off. When the turn's time is up the call is ended and the turn is
+  `stopped`, keeping what the customer was shown. Three tests cover it: a
+  model that never answers, an attempt that stalls once, and time running out
+  mid-reply.
+- **Lesson:** a timeout handed to a library is that library's meaning of the
+  word. Check what it covers, and test the limit with something that
+  actually hangs.

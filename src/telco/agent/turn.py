@@ -25,6 +25,12 @@ lost. Nothing it had done is thrown away: the tool results, and the part of the 
 written, stay in the conversation, followed by a note that the turn was
 interrupted. The next message carries on from there.
 
+Time: a turn has ``TURN_MAX_SECONDS`` from the moment it starts, and one
+attempt at a model call has ``MODEL_TIMEOUT_SECONDS``. Both are enforced on
+the same waits an interrupt ends, so a model that stops answering cannot hold
+a turn open. An attempt that runs out is tried again; a turn that runs out
+ends as ``stopped``, keeping what it had done, as an interrupted one does.
+
 What the model cannot do here: tools run one at a time; the customer comes
 from the conversation row; a payment is only ever *started* by a tool, and
 its outcome is only ever *read* from the database.
@@ -34,6 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -82,6 +89,8 @@ class LimitReached(Exception):
 # Marks a model answer that was cut short because the customer interrupted. It is saved with the
 # answer, so a re-run of the workflow reads the same mark and stops at the same place.
 INTERRUPTED = "interrupted_by_customer"
+# Marks a model answer that was cut short because the turn ran out of time. Saved with the answer in the same way.
+TIMED_OUT = "turn_time_limit_reached"
 
 # What the model is told, at the end of a turn that gave no finished reply, so the next turn knows why.
 WHY_NO_REPLY = {
@@ -133,10 +142,17 @@ class Guard(AbstractCapability[Deps]):
     Both decisions are read from saved step results (``progress``, and the
     mark on the model's answer), never from the clock or the database
     directly, so a re-run of the workflow stops at exactly the same place.
+
+    It also tells the model call that follows when the turn's time is up.
+    That moment is the turn's start plus the limit, so it is the same on a
+    re-run, however long the worker was away.
     """
 
     async def before_model_request(self, ctx: RunContext[Deps], request_context: Any) -> Any:
         now = await progress(ctx.deps.turn_id)
+        running = _running.get(ctx.deps.turn_id)
+        if running is not None and now.get("started") is not None:
+            running.ends_at = now["started"] + settings.turn_max_seconds
         if now["cancel"]:
             ctx.cancel()  # ends the run with RunCancelled, keeping everything done so far
         elif now["seconds"] > settings.turn_max_seconds:
@@ -144,14 +160,23 @@ class Guard(AbstractCapability[Deps]):
         return request_context
 
     async def after_model_request(self, ctx: RunContext[Deps], *, request_context: Any, response: ModelResponse) -> ModelResponse:
-        if (response.metadata or {}).get(INTERRUPTED):
-            ctx.cancel()
+        marks = response.metadata or {}
+        if marks.get(INTERRUPTED) or marks.get(TIMED_OUT):
+            ctx.cancel()  # which of the two it was is read from the mark when the run has ended
         return response
 
 
-# The turns this process is running, each with the event that stops its reply. Private to the process:
-# the request to stop is on the turn's row, and this is only how a running reply is woken to act on it.
-_stops: dict[str, asyncio.Event] = {}
+@dataclass
+class Running:
+    """What a model call needs to know about the turn it belongs to, while this process runs that turn."""
+
+    stop: asyncio.Event = field(default_factory=asyncio.Event)  # set when the customer asks the turn to stop
+    ends_at: float | None = None  # when the turn's time is up, in seconds since 1970; set before its first model call
+
+
+# The turns this process is running. Private to the process: the request to stop and the turn's start are
+# on the turn's row, and this is only how a model call in progress is woken to act on them.
+_running: dict[str, Running] = {}
 
 
 async def watch_for_stops() -> None:
@@ -159,7 +184,7 @@ async def watch_for_stops() -> None:
 
     async def catch_up() -> None:
         # Signals sent while this worker was off the channel are gone. The rows say what they said.
-        for turn_id in await conversations.cancel_requested_among(list(_stops)):
+        for turn_id in await conversations.cancel_requested_among(list(_running)):
             _stop(turn_id)
 
     async for signal in signals.receive(joined=catch_up):
@@ -168,9 +193,9 @@ async def watch_for_stops() -> None:
 
 
 def _stop(turn_id: str) -> None:
-    stop = _stops.get(turn_id)  # absent when another worker has the turn, or none has started it yet
-    if stop is not None and not stop.is_set():
-        stop.set()
+    running = _running.get(turn_id)  # absent when another worker has the turn, or none has started it yet
+    if running is not None and not running.stop.is_set():
+        running.stop.set()
         log.info("told to stop", extra={"turn_id": turn_id})
 
 
@@ -178,18 +203,30 @@ class _Stopped(Exception):
     """The turn was asked to stop while the block inside ``_unless`` was waiting."""
 
 
-@asynccontextmanager
-async def _unless(stop: asyncio.Event) -> AsyncIterator[None]:
-    """Run the block, but leave it with ``_Stopped`` the moment ``stop`` is set.
+class _Late(Exception):
+    """The time allowed ran out while the block inside ``_unless`` was waiting."""
 
-    This is ``asyncio.timeout`` with an event in place of a deadline, and it
-    is built on it: the wait inside the block is interrupted where it is, in
-    this task, and nothing outside the block sees a cancellation.
+
+class AttemptTooLong(Exception):
+    """One attempt at a model call used up its time. Raised inside the model-call step, which is then tried again."""
+
+
+@asynccontextmanager
+async def _unless(stop: asyncio.Event, by: float) -> AsyncIterator[None]:
+    """Run the block, but leave it with ``_Stopped`` the moment ``stop`` is set, or with ``_Late`` at the time ``by``.
+
+    This is ``asyncio.timeout`` with an event beside the deadline, and it is
+    built on it: the wait inside the block is interrupted where it is, in
+    this task, and nothing outside the block sees a cancellation. ``by`` is a
+    time on the event loop's clock. When both happen at once, the request to
+    stop is the one reported.
     """
     if stop.is_set():
         raise _Stopped
     loop = asyncio.get_running_loop()
-    scope = asyncio.timeout(None)
+    if loop.time() >= by:
+        raise _Late
+    scope = asyncio.timeout_at(by)
 
     def leave(waiter: asyncio.Future[Any]) -> None:
         if not waiter.cancelled():
@@ -209,18 +246,19 @@ async def _unless(stop: asyncio.Event) -> AsyncIterator[None]:
     except TimeoutError:
         if not scope.expired():  # some other timeout, the model's own for example
             raise
-        raise _Stopped from None
+        raise (_Stopped if stop.is_set() else _Late) from None
 
 
 @dataclass
 class Unanswered(StreamedResponse):
-    """The answer of a model that was stopped before it sent anything: empty, and marked as interrupted."""
+    """The answer of a model that was stopped before it sent anything: empty, and marked with why."""
 
     _model_name: str
     _timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    mark: str = INTERRUPTED
 
     def __post_init__(self) -> None:
-        self.metadata = {INTERRUPTED: True}
+        self.metadata = {self.mark: True}
 
     async def _get_event_iterator(self) -> AsyncIterator[Any]:
         return
@@ -244,59 +282,86 @@ class Unanswered(StreamedResponse):
 
 
 class Interruptible(WrapperModel):
-    """Any model, whose answer stops when the turn is asked to stop.
+    """Any model, whose answer stops when the turn is asked to stop or its time runs out.
 
     This runs inside the model-call step. Every wait on the model, for its
     answer to begin and then for each piece of it, ends the moment the turn's
-    stop event is set, also when the model has sent nothing. The answer so
-    far is then marked as interrupted, so the step saves a short answer
-    instead of failing and is not retried.
+    stop event is set or the turn's time is up, also when the model has sent
+    nothing. The answer so far is then marked with which of the two it was,
+    so the step saves a short answer instead of failing and is not retried.
+
+    One attempt has a time limit of its own, measured from when it starts to
+    its last piece. An attempt that reaches it fails with ``AttemptTooLong``,
+    and the step tries again, inside the time the turn has left.
     """
 
     @asynccontextmanager
     async def request_stream(self, messages: Any, model_settings: Any, model_request_parameters: Any, run_context: Any = None) -> AsyncIterator[StreamedResponse]:
         # The step runs in the workflow's task, so the turn ID bound for logging is the one in progress.
         turn_id = logs.bound().get("turn_id")
-        stop = _stops.get(turn_id) if turn_id is not None else None
-        if stop is None:  # not a turn this process is running: nothing can ask it to stop
+        running = _running.get(turn_id) if turn_id is not None else None
+        if running is None:  # not a turn this process is running: nothing can ask it to stop
             async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
                 yield stream
             return
 
+        stop = running.stop
+        clock = asyncio.get_running_loop().time
+        attempt_ends = clock() + settings.model_timeout_seconds
+        # The turn's end is a time of day, the same in every process. Here it is put on this event loop's clock.
+        turn_ends = clock() + (running.ends_at - time.time()) if running.ends_at is not None else float("inf")
+        by = min(attempt_ends, turn_ends)
+
+        def late() -> None:
+            """The wait ran out of time. Returns if that was the turn's time; an attempt's fails the step."""
+            if turn_ends > attempt_ends:
+                log.warning("model call abandoned: the attempt took too long", extra={"seconds": settings.model_timeout_seconds})
+                raise AttemptTooLong(f"no complete answer from the model in {settings.model_timeout_seconds:g} seconds")
+            log.warning("model call ended: the turn's time is up", extra={"seconds": settings.turn_max_seconds})
+
         async with AsyncExitStack() as opened:
             try:
-                async with _unless(stop):
+                async with _unless(stop, by):
                     stream = await opened.enter_async_context(super().request_stream(messages, model_settings, model_request_parameters, run_context))
             except _Stopped:
                 log.info("model interrupted by the customer before it answered")
                 yield Unanswered(model_request_parameters, self.model_name)
                 return
+            except _Late:
+                late()
+                yield Unanswered(model_request_parameters, self.model_name, mark=TIMED_OUT)
+                return
 
             pieces = stream._get_event_iterator  # the one place this file leans on the library's internals
 
-            def interrupted() -> None:
-                stream.metadata = {**(stream.metadata or {}), INTERRUPTED: True}
-                log.info("model answer interrupted by the customer")
+            def cut_short(mark: str) -> None:
+                stream.metadata = {**(stream.metadata or {}), mark: True}
 
-            async def until_interrupted() -> AsyncIterator[Any]:
+            async def until_cut_short() -> AsyncIterator[Any]:
                 source = pieces().__aiter__()
                 while True:
                     try:
-                        async with _unless(stop):
+                        async with _unless(stop, by):
                             event = await anext(source)
                     except StopAsyncIteration:
                         break
                     except _Stopped:
-                        interrupted()
+                        log.info("model answer interrupted by the customer")
+                        cut_short(INTERRUPTED)
+                        return
+                    except _Late:
+                        late()
+                        cut_short(TIMED_OUT)
                         return
                     yield event
                 # The answer is complete. One last look, at the event and at the row itself: an answer that
                 # asks for a tool must not start that tool after the customer said stop, even if the signal
                 # was lost.
                 if stop.is_set() or await conversations.cancel_requested(turn_id):
-                    interrupted()
+                    log.info("model answer interrupted by the customer")
+                    cut_short(INTERRUPTED)
 
-            stream._get_event_iterator = until_interrupted  # type: ignore[method-assign]
+            stream._get_event_iterator = until_cut_short  # type: ignore[method-assign]
             yield stream
 
 
@@ -367,7 +432,10 @@ try:
         retries={"tools": 1, "output": settings.reply_max_retries},
         # cache: the library marks the tools, the static instructions and the growing conversation for the
         # provider's prompt cache (explicit breakpoints for Anthropic; OpenAI caches long prompts itself).
-        model_settings={"timeout": settings.model_timeout_seconds, "cache": True},
+        # timeout is the provider client's own, and limits only the wait for each piece of an answer; the limit
+        # on a whole attempt is in Interruptible. max_retries: the client makes no retries of its own, because
+        # the model-call step is what retries.
+        model_settings={"timeout": settings.model_timeout_seconds, "max_retries": 0, "cache": True},
         capabilities=[
             Guard(),
             DBOSDurability(
@@ -408,14 +476,14 @@ async def check_references(ctx: RunContext[Deps], reply: str) -> str:
 async def agent_turn(job: dict[str, Any]) -> dict[str, Any]:
     """``job``: see ``jobs.agent_turn``. Returns the turn's status, reason, reply and references."""
     with logs.bind(conversation_id=job["conversation_id"], turn_id=job["turn_id"], workflow_id=DBOS.workflow_id):
-        _stops[job["turn_id"]] = asyncio.Event()  # before the first look at the row, so no request falls between the two
+        _running[job["turn_id"]] = Running()  # before the first look at the row, so no request falls between the two
         try:
             started = await begin_turn(job)
             if started["outcome"] != "started":
                 return started  # the turn does not exist or has already ended; nothing to do
             return await _run(job, started)
         finally:
-            _stops.pop(job["turn_id"], None)
+            _running.pop(job["turn_id"], None)
 
 
 async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
@@ -436,8 +504,11 @@ async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
             seen = result.all_messages()
             closing = result.output if _transferred(seen[_own(seen, history) :]) else None
         except RunCancelled as stop:
-            ended.update(status="cancelled", reason="cancel_requested")
             seen = stop.all_messages()
+            if _timed_out(seen[_own(seen, history) :]):
+                ended.update(status="stopped", reason="time_limit")
+            else:
+                ended.update(status="cancelled", reason="cancel_requested")
         except LimitReached as stop:
             ended.update(status="stopped", reason=stop.reason)
         except UsageLimitExceeded as stop:
@@ -503,6 +574,11 @@ def _sent_back(messages: list[ModelMessage], at: int) -> bool:
     """Whether the answer at ``at`` was refused by ``check_references``: the next message tells the model why."""
     following = messages[at + 1] if at + 1 < len(messages) else None
     return isinstance(following, ModelRequest) and any(isinstance(part, RetryFeedbackPart) for part in following.parts)
+
+
+def _timed_out(new: list[ModelMessage]) -> bool:
+    """Whether a model answer of this turn was cut short because the turn's time was up."""
+    return any(isinstance(message, ModelResponse) and (message.metadata or {}).get(TIMED_OUT) for message in new)
 
 
 def _transferred(new: list[ModelMessage]) -> bool:

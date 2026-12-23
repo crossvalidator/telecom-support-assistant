@@ -54,11 +54,13 @@ class Settings:
 
     # The agent's model: any Pydantic AI "provider:model" string, or "fake" for the scripted model (free, no key).
     model_agent: str = "fake"
-    # One model call may take this long before it is abandoned and retried.
+    # One attempt at a model call may take this long, from its start to the last piece of its answer, before it is
+    # abandoned and retried.
     model_timeout_seconds: float = 60.0
     # Agent turns one worker runs at once. A conversation never runs two at a time, whatever this is.
     turns_concurrency: int = 20
-    # What one turn may use. Reaching a limit ends the turn as "stopped".
+    # What one turn may use. Reaching a limit ends the turn as "stopped". The time limit also ends a model call
+    # that is in progress.
     turn_max_model_calls: int = 12
     turn_max_tool_calls: int = 12
     turn_max_seconds: float = 120.0

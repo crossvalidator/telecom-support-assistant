@@ -37,11 +37,6 @@ What is not built. The limitations these come from are listed in
 
 ## Engineering
 
-- **A deadline on a stalled model call.** A turn's time limit is checked
-  between model calls. In the real-model runs a provider stopped answering
-  mid-call, and the turn stayed running for minutes with the conversation's
-  next message waiting behind it. The customer can now interrupt such a call,
-  but nothing ends it on its own before the model's timeout.
 - **A migration tool** for the schema, and typed models (SQLAlchemy) in place
   of one SQL file and plain queries.
 - **Redaction** of customer text in traces and events.
@@ -63,8 +58,12 @@ What is not built. The limitations these come from are listed in
   model call counts. The second read could go if the stop signal were sent on
   a channel that keeps its messages, such as a Redis Stream each worker reads
   from where it left off.
-- **Interrupting a running tool.** An interrupt stops a model call at once,
-  but a tool that has started finishes first.
+- **Interrupting a running tool.** An interrupt, or the turn's time limit,
+  stops a model call at once, but a tool that has started finishes first.
+- **Time limits measured, not chosen.** One attempt at a model call has 60
+  seconds and a turn 120. With a provider that is down, a customer waits the
+  full two minutes. The right figures need the real call times an eval would
+  record.
 
 ## Capabilities
 
