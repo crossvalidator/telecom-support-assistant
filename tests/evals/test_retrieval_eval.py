@@ -1,0 +1,81 @@
+"""The retrieval eval: its questions name real sections, and a run records and reports what the search returned.
+
+How many questions the search answers is a measure, read by a person; no test
+fixes it at a number.
+"""
+
+import json
+from collections import Counter
+
+from telco import db
+from telco.evals import retrieval as evals
+from telco.evals import run as runs
+from telco.evals.questions import NOT_COVERED, QUESTIONS, Question
+
+
+async def test_every_question_names_sections_the_manual_has(knowledge):
+    sections = {row["anchor"] for row in await db.query("SELECT anchor FROM support.doc_chunks")}
+    named = {section for question in QUESTIONS for section in question.accepted}
+    assert named <= sections, named - sections
+    # Every section was written from at least three times, and no question is asked twice.
+    written_from = Counter(question.source for question in QUESTIONS)
+    assert set(written_from) == sections and min(written_from.values()) >= 3
+    texts = [question.text for question in QUESTIONS] + list(NOT_COVERED)
+    assert len(texts) == len(set(texts))
+
+
+async def test_a_question_records_where_its_answer_was_returned(knowledge):
+    question = Question("my SIM card is locked and asks for a PUK", "sim-card-issues", ("diagnostic-actions-read-only",))
+    record = await evals.ask("test", question.text, question)
+    assert record["covered"] and record["place"] == 1 and record["source_place"] == 1
+    assert record["returned"][0]["section"] == "sim-card-issues" and len(record["returned"]) == record["top_k"]
+
+    # A section that answers the question counts even when the one it was written from is not returned.
+    other = Question(question.text, "what-is-mms", ("sim-card-issues",))
+    record = await evals.ask("test", other.text, other)
+    assert record["place"] == 1 and record["source_place"] is None
+
+    record = await evals.ask("test", "how do I bake sourdough bread", None)
+    assert not record["covered"] and record["returned"] == [] and record["place"] is None
+    json.dumps(record)  # plain data
+
+
+async def test_a_run_writes_one_line_per_question_and_reports_the_misses(knowledge, tmp_path, monkeypatch):
+    monkeypatch.setattr(runs, "EVAL_DIR", tmp_path)
+    records = await evals.run("r1")
+    assert len(records) == len(QUESTIONS) + len(NOT_COVERED)
+    assert evals.read("r1") == records
+
+    text = evals.report(records)
+    assert f"Questions the manual answers: {len(QUESTIONS)}" in text
+    assert f"Questions the manual does not cover: {len(NOT_COVERED)}" in text
+    for row in records:
+        missed = row["covered"] and not row["place"]
+        assert (f'"{row["question"]}"' in text) == (missed or (not row["covered"] and bool(row["returned"])))
+
+
+def test_the_report_counts_places():
+    def row(question, place, source_place, returned, covered=True):
+        hits = [{"section": name, "ref": "S1", "full_text_rank": 1, "dense_similarity": 0.7} for name in returned]
+        return {
+            "run": "r1", "commit": "abc", "top_k": 4, "dense": True, "question": question, "covered": covered,
+            "accepted": ["a", "b"], "place": place, "source_place": source_place, "returned": hits,
+        }  # fmt: skip
+
+    text = evals.report(
+        [
+            row("first", 1, 1, ["a"]),
+            row("second by another section", 2, None, ["x", "b"]),
+            row("missed", None, None, ["x", "y"]),
+            row("off topic and quiet", None, None, [], covered=False),
+            row("off topic and answered", None, None, ["x"], covered=False),
+        ]
+    )
+    assert "a section that answers it was returned:   2 of 3" in text
+    assert "... and was the first one returned:       1 of 3" in text
+    assert "the section it was written from returned: 1 of 3" in text
+    assert "average of 1/place (1.0 is always first):  0.50" in text
+    assert '"missed"\n    answered by: a, b\n    returned:    x, y' in text
+    assert "returned nothing: 1 of 2" in text
+    assert '"off topic and answered"\n    first returned: x (shares a word; similarity 0.7)' in text
+    assert '"first"' not in text and '"off topic and quiet"' not in text

@@ -1,4 +1,4 @@
-.PHONY: up down test reset ingest search chat demo eval eval-report show fault psql logs kill-worker start-worker
+.PHONY: up down test reset ingest search chat demo eval eval-report eval-retrieval show fault psql logs kill-worker start-worker
 
 up:        ## build the image and start everything: Postgres, Redis, the mock payment provider, the worker, the API
 	@docker compose up -d --build --wait postgres redis provider worker api || { \
@@ -32,6 +32,9 @@ eval:      ## play every scenario against the running system and check it: make 
 
 eval-report: ## show a run again, or beside an earlier one: make eval-report run=<id> than=<earlier id>
 	@docker compose --profile eval run --rm --no-deps eval python -m telco.evals.run report $(run) $(than)
+
+eval-retrieval: ## ask the search the questions in src/telco/evals/questions.py and report what it returned: free, changes nothing. Show a run again: make eval-retrieval run=<id>
+	@EVAL_COMMIT=$$(git describe --always --dirty 2>/dev/null) docker compose --profile eval run --rm --no-deps eval python -m telco.evals.retrieval $(if $(run),report $(run))
 
 show:      ## the rows behind a conversation or a payment: make show what=conversation id=<id>
 	@docker compose --profile cli run --rm --no-deps cli show $(what) $(id)

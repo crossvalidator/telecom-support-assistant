@@ -6,15 +6,17 @@ What is not built. The limitations these come from are listed in
 ## Evaluation
 
 - **Repeated runs of a real model.** The eval plays sixteen scenarios and
-  checks each in code, and so far has only been run on the scripted model.
-  Six real models were run once on twelve conversations and read by hand.
+  checks each in code. One pass says little about how often a scenario
+  fails; ten of each would.
 - **A judge model** for what code cannot check. The seven rules it will be
   asked about are written and each scenario lists its own; the judge is not
   built.
 - **Cost per successful conversation** as the measure for choosing a model,
   not price per token.
-- **A retrieval eval:** questions with the manual sections that should be
-  found, so a change to search is measured and not judged by feel.
+- **The searches the assistant really makes.** The retrieval eval asks
+  questions written by hand in a customer's words. The assistant writes its
+  own search text, which is shorter and nearer the manual's terms. The
+  searches recorded in eval runs, labelled, would measure that.
 
 ## Long conversations
 
@@ -29,6 +31,12 @@ What is not built. The limitations these come from are listed in
 - **A relevance floor or a reranker** over the merged top results. Today a
   query that shares any word with the manual gets its top four sections
   back, however weak the match. An off-topic question should get none.
+  `make eval-retrieval` counts how often it does.
+- **The two lists of device actions crowd out the section that answers.**
+  They are the longest sections and share a word with most questions, so
+  they are returned for many questions they do not answer. Splitting them
+  into one entry per action, or weighting by length, are the things to try,
+  each measured with `make eval-retrieval`.
 - **The parent section's introduction** returned alongside a matching
   sub-section.
 - **The larger embedding model** compared against the small one.

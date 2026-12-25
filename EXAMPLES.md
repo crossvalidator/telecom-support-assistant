@@ -121,7 +121,7 @@ docker compose --profile test run --rm tests pytest -q -k test_approving_twice_c
 make test
 ```
 
-157 tests, about three and a half minutes, inside Docker. They start the provider, the
+161 tests, about three and a half minutes, inside Docker. They start the provider, the
 worker and the API as real processes, so a test can kill the worker and check
 what a restart does.
 
@@ -132,7 +132,7 @@ what a restart does.
 | `tests/failure` | The worker killed mid-charge and mid-turn, interrupts, work sent while the worker is down |
 | `tests/api` | Posting a message twice, the event stream resuming, bad requests |
 | `tests/knowledge` | Splitting the support manual into sections, links, search |
-| `tests/evals` | Every scenario passes its checks on the scripted model; a scenario that goes wrong is reported as failed or as not completed |
+| `tests/evals` | Every scenario passes its checks on the scripted model; a scenario that goes wrong is reported as failed or as not completed; the retrieval eval's questions name real sections |
 | `tests/provider`, `tests/seed`, `tests/unit` | The mock provider, the data import, small pieces |
 
 To see the rows behind any example:
@@ -169,3 +169,24 @@ make eval-report run=<id> than=<earlier id>    # two runs side by side
 
 The scenarios, their checks and the rules a judge will be asked about are in
 `src/telco/scenarios.py`.
+
+### The search
+
+```
+make eval-retrieval             # ask every question and report
+make eval-retrieval run=<id>    # show a run again
+```
+
+This asks the search 101 questions the manual answers and 15 it does not,
+all written by hand (`src/telco/evals/questions.py`). It is free: no model is
+asked anything, and no data changes.
+
+- **A question the manual answers** was written from one section, in a
+  customer's words. It lists that section and any other that answers it too.
+  The report says how often one of them was among the four sections the
+  search returns, and how often it was first.
+- **A question the manual does not cover** should get nothing back. The
+  report says how often it did.
+- **Every miss is printed** with what was returned, to be read: the fault
+  may be the search or the label.
+- **Results go to `eval-runs/<id>/retrieval.jsonl`,** not in git.

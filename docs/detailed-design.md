@@ -452,6 +452,31 @@ person reads the report and decides.
   again. The folder is run-time output and is not in git. A stopped run
   continues from its file.
 
+### The retrieval eval
+
+The search is measured apart from the model, because a wrong answer that
+began with the wrong sections cannot be fixed in the instructions.
+
+- **The questions are written by hand, from the manual** (`evals/questions.py`):
+  about three for each of the 33 sections, in the words a customer would use
+  and avoiding the section's own terms where a person would. Writing the
+  question from the section is what makes the right answer known.
+- **A question may be answered by more than one section.** The manual
+  repeats itself: airplane mode is described under cellular service and
+  again under mobile data. Each question lists the section it was written
+  from and the others that answer it. Returning any of them counts.
+- **The measure** is whether such a section is among the four the assistant
+  is given, and at which place. The report also gives the stricter count,
+  for the section the question was written from.
+- **Fifteen questions the manual does not cover** should return nothing:
+  eight about nothing to do with phones, seven about phones but outside the
+  manual.
+- **It runs the search in its own process** against the ingested manual. No
+  model is asked anything, nothing is written to the database, and it is
+  free.
+- **The labels are one person's judgement.** Every miss is printed with what
+  was returned, and is read before it is believed.
+
 ## Models
 
 `MODEL_AGENT` is any Pydantic AI `provider:model` string, or `fake`. The
@@ -464,8 +489,8 @@ conversations. The smaller ones passed twelve, twelve and eleven of the
 twelve, for about a cent each. Results, cost and transcripts are in
 [model-runs/](model-runs/README.md). That is one run per conversation, read
 by hand, which is not enough to choose a model on. The eval that plays
-scenarios repeatedly and checks them in code is built; it has not yet been
-run on a real model.
+scenarios repeatedly and checks them in code is built; repeated runs of it on
+a real model are the next step.
 
 **Prompt caching** is on. The tools and the instructions are identical for
 every request, so providers cache them, along with the growing conversation.

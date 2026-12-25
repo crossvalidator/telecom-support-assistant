@@ -93,8 +93,9 @@ exist. Ctrl+C interrupts a reply and `/quit` leaves.
 Everything else:
 
 ```
-make test     # all 157 tests, about three and a half minutes
+make test     # all 161 tests, about three and a half minutes
 make eval     # play every scenario and check it; with a real model set, this costs money (see EXAMPLES.md)
+make eval-retrieval    # ask the search 116 written questions and report what it found; free
 make reset    # put the data back to its starting state (run between payment demos)
 make down     # stop everything
 ```
