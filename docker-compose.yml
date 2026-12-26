@@ -129,8 +129,9 @@ services:
       <<: *app-env
       API_URL: http://api:8020
       EVAL_DIR: /app/eval-runs
+      EVAL_BASELINE: /app/evals/baseline.toml
       EVAL_COMMIT: ${EVAL_COMMIT:-}
-    volumes: ["./logs:/app/logs", "./eval-runs:/app/eval-runs"]
+    volumes: ["./logs:/app/logs", "./eval-runs:/app/eval-runs", "./evals:/app/evals"]
     depends_on:
       api: {condition: service_healthy}
 

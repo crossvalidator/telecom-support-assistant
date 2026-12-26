@@ -1,0 +1,31 @@
+# The good scores. Each eval run is compared with these and fails below them.
+# Written by `make eval-accept run=<id>` from a run a person accepted; commit
+# the change. A score is [count, out of]. allowed_drop is how far a run's
+# rate may fall below the score's before it fails: 0.05 is five in a hundred.
+
+[scenarios]  # the scenarios
+run = "20261225-135857-0a563a"
+commit = "5c92fe3"
+accepted = "2026-12-26"
+model = "anthropic:claude-haiku-5-5"
+allowed_drop = 0.0
+passed = [16, 16]
+
+[retrieval]  # the search, asked directly
+run = "20261225-141301-d29f88"
+commit = "5c92fe3-dirty"
+accepted = "2026-12-26"
+allowed_drop = 0.0
+found = [77, 101]
+first = [34, 101]
+off_topic_nothing = [6, 15]
+
+[retrieval_assistant]  # the search, through the assistant
+run = "20261225-210958-f0189d"
+commit = "90bab1d-dirty"
+accepted = "2026-12-26"
+model = "anthropic:claude-haiku-5-5"
+allowed_drop = 0.05
+found_when_searched = [71, 82]
+first_when_searched = [45, 82]
+off_topic_nothing = [10, 15]

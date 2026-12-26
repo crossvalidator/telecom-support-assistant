@@ -24,6 +24,8 @@ There are two ways to ask.
    system until `make reset`.
 
 Neither changes anything in the search. A person reads the misses and decides.
+A run ends by comparing itself with the accepted scores (``baseline.py``) and
+exits with an error if it is below them.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ import httpx
 from .. import db
 from ..config import settings
 from ..knowledge import retrieval
+from . import baseline
 from . import run as runs
 from .player import NotCompleted, Player
 from .questions import NOT_COVERED, QUESTIONS, Question
@@ -272,6 +275,12 @@ def report(records: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def against_the_baseline(records: list[dict[str, Any]]) -> tuple[str, bool]:
+    assistant = bool(records) and records[0].get("through") == "assistant"
+    whole = {row["question"] for row in records} == {question.text for question in QUESTIONS} | set(NOT_COVERED)
+    return baseline.compare("retrieval_assistant" if assistant else "retrieval", records, complete=whole)
+
+
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "report":
         if len(sys.argv) != 3:
@@ -279,7 +288,7 @@ def main() -> int:
         found = [read(sys.argv[2], assistant) for assistant in (False, True) if path_of(sys.argv[2], assistant).exists()]
         if not found:
             sys.exit(f"no such run: {path_of(sys.argv[2]).parent}")
-        print("\n\n".join(report(records) for records in found))
+        print("\n\n".join(report(records) + "\n\n" + against_the_baseline(records)[0] for records in found))
         return 0
     parser = argparse.ArgumentParser(prog="telco.evals.retrieval", description="Ask the search the written questions and report what it returned.")
     parser.add_argument("--assistant", action="store_true", help="send each question to the running assistant and measure the searches it makes")
@@ -289,8 +298,12 @@ def main() -> int:
     run_id = args.run or runs.new_run_id()
     print(f"run {run_id}: {path_of(run_id, args.assistant)}")
     print()
-    print(report(asyncio.run(run_assistant(run_id, args.limit) if args.assistant else run(run_id))))
-    return 0
+    records = asyncio.run(run_assistant(run_id, args.limit) if args.assistant else run(run_id))
+    print(report(records))
+    print()
+    said, fine = against_the_baseline(records)
+    print(said)
+    return 0 if fine else 1
 
 
 if __name__ == "__main__":

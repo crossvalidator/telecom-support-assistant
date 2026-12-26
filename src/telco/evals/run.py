@@ -17,6 +17,9 @@ several at a time.
 
 A run that was stopped can be continued with ``--run ID``: what is already in
 its file is not played again.
+
+The run ends by comparing itself with the accepted scores (``baseline.py``).
+It exits with an error if any scenario did not pass, or if it is below them.
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ import httpx
 from .. import db, seed
 from ..config import settings
 from ..scenarios import SCENARIOS, Scenario, play
+from . import baseline
 from .player import NotCompleted, Player
 
 VERSION = 1
@@ -231,13 +235,20 @@ def report(records: list[dict[str, Any]], earlier: list[dict[str, Any]] | None =
     return "\n".join(lines)
 
 
+def against_the_baseline(records: list[dict[str, Any]]) -> tuple[str, bool]:
+    return baseline.compare("scenarios", records, complete={record["scenario"] for record in records} == set(SCENARIOS))
+
+
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "report":
         parser = argparse.ArgumentParser(prog="telco.evals.run report")
         parser.add_argument("run")
         parser.add_argument("earlier", nargs="?")
         args = parser.parse_args(sys.argv[2:])
-        print(report(read(args.run), read(args.earlier) if args.earlier else None))
+        records = read(args.run)
+        print(report(records, read(args.earlier) if args.earlier else None))
+        print()
+        print(against_the_baseline(records)[0])
         return 0
 
     parser = argparse.ArgumentParser(prog="telco.evals.run", description="Play the scenarios against the running system and check them.")
@@ -250,7 +261,10 @@ def main() -> int:
     records = asyncio.run(run(run_id, args.scenario or list(SCENARIOS), args.repeats))
     print()
     print(report(records))
-    return 0 if all(record["outcome"] == "passed" for record in records) else 1
+    print()
+    said, fine = against_the_baseline(records)
+    print(said)
+    return 0 if fine and all(record["outcome"] == "passed" for record in records) else 1
 
 
 if __name__ == "__main__":

@@ -485,6 +485,27 @@ began with the wrong sections cannot be fixed in the instructions.
   assistant answered without searching is listed, not scored as a failure of
   the search: only a person can say whether a search was needed.
 
+### The baseline
+
+An eval's score means something only beside the score it should have. The
+accepted scores are kept in one file in git, `evals/baseline.toml`, apart
+from run output, which is not in git.
+
+- **A person accepts a run** (`make eval-accept run=<id>`); its scores become
+  the bar for that kind of eval. Nothing becomes the bar by itself. The file
+  records the run, its commit, its model and the date.
+- **Every run compares itself with the bar** and exits with an error below
+  it. The comparison is of rates, so it survives a question being added.
+- **`allowed_drop` is the tolerance,** per kind of eval. It is 0 for the
+  search asked directly, which gives the same answer every time, and 0 for
+  the scenarios, whose checks are facts such as "no bill was paid wrongly".
+  It is five points for the search through the assistant, whose score moves
+  with how the model words a search. With ten repeats of each scenario the
+  spread between runs could be measured and the tolerance set from it; today
+  it is a judgement.
+- **Not compared:** a run on a different model from the baseline's, and a run
+  of part of the set. Both say so and do not fail for it.
+
 ## Models
 
 `MODEL_AGENT` is any Pydantic AI `provider:model` string, or `fake`. The

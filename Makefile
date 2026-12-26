@@ -1,4 +1,4 @@
-.PHONY: up down test reset ingest search chat demo eval eval-report eval-retrieval eval-retrieval-assistant show fault psql logs kill-worker start-worker
+.PHONY: up down test reset ingest search chat demo eval eval-report eval-retrieval eval-retrieval-assistant eval-accept show fault psql logs kill-worker start-worker
 
 up:        ## build the image and start everything: Postgres, Redis, the mock payment provider, the worker, the API
 	@docker compose up -d --build --wait postgres redis provider worker api || { \
@@ -38,6 +38,9 @@ eval-retrieval: ## ask the search the questions in src/telco/evals/questions.py 
 
 eval-retrieval-assistant: ## send the same questions to the running assistant and measure the searches it makes; costs money with a real model set. A trial: n=5 ; continue a run: run=<id>
 	@EVAL_COMMIT=$$(git describe --always --dirty 2>/dev/null) docker compose --profile eval run --rm --no-deps eval python -m telco.evals.retrieval --assistant $(if $(n),--limit $(n)) $(if $(run),--run $(run))
+
+eval-accept: ## make a run's scores the good scores later runs are held to: make eval-accept run=<id> ; writes evals/baseline.toml, to be committed
+	@docker compose --profile eval run --rm --no-deps eval python -m telco.evals.baseline accept $(run)
 
 show:      ## the rows behind a conversation or a payment: make show what=conversation id=<id>
 	@docker compose --profile cli run --rm --no-deps cli show $(what) $(id)

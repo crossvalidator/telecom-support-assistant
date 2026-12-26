@@ -121,7 +121,7 @@ docker compose --profile test run --rm tests pytest -q -k test_approving_twice_c
 make test
 ```
 
-164 tests, about three and a half minutes, inside Docker. They start the provider, the
+169 tests, about three and a half minutes, inside Docker. They start the provider, the
 worker and the API as real processes, so a test can kill the worker and check
 what a restart does.
 
@@ -201,3 +201,22 @@ conversations in the system until `make reset`.
 - **A question the assistant did not search for is listed as not found.**
   That is often right: it may answer from the account, or ask what the
   problem is first. Each one is to be read.
+
+### The good scores
+
+```
+make eval-accept run=<id>    # make this run's scores the bar
+```
+
+`evals/baseline.toml` holds the scores of a run that was accepted, for each
+of the three evals. It is in git, so moving the bar is a commit. Every eval
+run ends by comparing itself with it, and exits with an error when it is
+below.
+
+- **The search asked directly, and the scenarios, may not fall at all.**
+- **The search through the assistant may fall five points,** because a model
+  words its searches differently each run. The figure is `allowed_drop` in
+  the file.
+- **A run on another model, or of part of the set, is not compared,** and
+  says so. The baseline in the file is for Claude Haiku 5.5; the scripted
+  model is not held to it.
