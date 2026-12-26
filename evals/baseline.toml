@@ -12,12 +12,12 @@ allowed_drop = 0.0
 passed = [16, 16]
 
 [retrieval]  # the search, asked directly
-run = "20261225-141301-d29f88"
-commit = "5c92fe3-dirty"
+run = "20261226-174531-f08936"
+commit = "b789f4d-dirty"
 accepted = "2026-12-26"
 allowed_drop = 0.0
-found = [77, 101]
-first = [34, 101]
+found = [89, 101]
+first = [70, 101]
 off_topic_nothing = [6, 15]
 
 [retrieval_assistant]  # the search, through the assistant
