@@ -121,7 +121,7 @@ docker compose --profile test run --rm tests pytest -q -k test_approving_twice_c
 make test
 ```
 
-161 tests, about three and a half minutes, inside Docker. They start the provider, the
+164 tests, about three and a half minutes, inside Docker. They start the provider, the
 worker and the API as real processes, so a test can kill the worker and check
 what a restart does.
 
@@ -175,6 +175,7 @@ The scenarios, their checks and the rules a judge will be asked about are in
 ```
 make eval-retrieval             # ask every question and report
 make eval-retrieval run=<id>    # show a run again
+make eval-retrieval-assistant        # send the same questions to the assistant; n=5 for a trial, run=<id> to continue
 ```
 
 This asks the search 101 questions the manual answers and 15 it does not,
@@ -190,3 +191,13 @@ asked anything, and no data changes.
 - **Every miss is printed** with what was returned, to be read: the fault
   may be the search or the label.
 - **Results go to `eval-runs/<id>/retrieval.jsonl`,** not in git.
+
+`make eval-retrieval-assistant` asks the same questions a second way: each is
+sent to the running assistant as the first message of a new conversation,
+and what is measured is the searches the assistant chose to make, in its own
+words. With a real model set in `.env` this costs money. It leaves its
+conversations in the system until `make reset`.
+
+- **A question the assistant did not search for is listed as not found.**
+  That is often right: it may answer from the account, or ask what the
+  problem is first. Each one is to be read.

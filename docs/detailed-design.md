@@ -476,6 +476,14 @@ began with the wrong sections cannot be fixed in the instructions.
   free.
 - **The labels are one person's judgement.** Every miss is printed with what
   was returned, and is read before it is believed.
+- **The same questions can be sent through the assistant.** Each becomes the
+  first message of a new conversation, with a customer ID in front because
+  the assistant identifies the customer before it helps. The assistant
+  decides whether to search and writes the search text; the eval scores the
+  searches it made, taking the best of several. This measures the search as
+  it is really used, and costs what the model costs. A question the
+  assistant answered without searching is listed, not scored as a failure of
+  the search: only a person can say whether a search was needed.
 
 ## Models
 

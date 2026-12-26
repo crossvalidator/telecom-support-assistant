@@ -8,6 +8,7 @@ import json
 from collections import Counter
 
 from telco import db
+from telco.config import SCRIPTED_MODEL
 from telco.evals import retrieval as evals
 from telco.evals import run as runs
 from telco.evals.questions import NOT_COVERED, QUESTIONS, Question
@@ -54,12 +55,47 @@ async def test_a_run_writes_one_line_per_question_and_reports_the_misses(knowled
         assert (f'"{row["question"]}"' in text) == (missed or (not row["covered"] and bool(row["returned"])))
 
 
+async def test_a_question_sent_to_the_assistant_records_the_searches_it_made(api, knowledge):
+    question = Question("my SIM card is locked and asks for a PUK", "sim-card-issues")
+    row = await evals.ask_assistant(api, "test", question.text, question)
+    assert row["problem"] is None and row["through"] == "assistant" and row["model"] == SCRIPTED_MODEL
+    # The scripted model identifies the customer from the ID in front, then searches with the customer's words.
+    assert [search["query"] for search in row["searches"]] == [evals.WHO + question.text]
+    assert row["place"] == 1 and row["returned"][0]["section"] == "sim-card-issues"
+    assert row["usage"]["model_calls"] >= 1 and row["reply"] and row["conversation_id"]
+    json.dumps(row)
+
+    # A message it does not search for: no searches, so nothing found.
+    row = await evals.ask_assistant(api, "test", "what are my bills", Question("what are my bills", "sim-card-issues"))
+    assert row["problem"] is None and row["searches"] == [] and row["place"] is None
+
+
+async def test_a_run_through_the_assistant_continues_where_it_stopped(stack, seeded, knowledge, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(runs, "EVAL_DIR", tmp_path)
+    first = await evals.run_assistant("r1", limit=3, api_url=stack["api_url"])
+    assert len(first) == 3 and len({row["question"] for row in first}) == 3
+    capsys.readouterr()
+    again = await evals.run_assistant("r1", limit=3, api_url=stack["api_url"])
+    assert again == first and "3 already asked" in capsys.readouterr().out
+    text = evals.report(first)
+    assert "asked through the assistant (fake-agent)" in text and "the assistant searched:" in text and "Usage: " in text
+
+
+def test_the_best_of_several_searches_counts():
+    hit = lambda section: {"section": section, "ref": "S1", "full_text_rank": 1, "dense_similarity": 0.7}  # noqa: E731
+    searches = [{"query": "one", "returned": [hit("x"), hit("y")]}, {"query": "two", "returned": [hit("x"), hit("b"), hit("a")]}]
+    row = evals.record("r", "q", Question("q", "a", ("b",)), searches, through="assistant")
+    assert (row["place"], row["source_place"]) == (2, 3) and [h["section"] for h in row["returned"]] == ["x", "b", "a"]
+    text = evals.report([{**row, "model": "m", "dense": True}, {**evals.record("r", "q2", Question("q2", "a"), searches[:1], through="assistant"), "dense": True}])
+    assert '"q2"\n    answered by: a\n    searched "one": x, y' in text
+
+
 def test_the_report_counts_places():
     def row(question, place, source_place, returned, covered=True):
         hits = [{"section": name, "ref": "S1", "full_text_rank": 1, "dense_similarity": 0.7} for name in returned]
         return {
-            "run": "r1", "commit": "abc", "top_k": 4, "dense": True, "question": question, "covered": covered,
-            "accepted": ["a", "b"], "place": place, "source_place": source_place, "returned": hits,
+            "run": "r1", "commit": "abc", "top_k": 4, "dense": True, "question": question, "covered": covered, "through": "search",
+            "accepted": ["a", "b"], "place": place, "source_place": source_place, "returned": hits, "searches": [{"query": question, "returned": hits}],
         }  # fmt: skip
 
     text = evals.report(
