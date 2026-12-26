@@ -29,6 +29,7 @@ async def test_a_question_records_where_its_answer_was_returned(knowledge):
     question = Question("my SIM card is locked and asks for a PUK", "sim-card-issues", ("diagnostic-actions-read-only",))
     record = await evals.ask("test", question.text, question)
     assert record["covered"] and record["place"] == 1 and record["source_place"] == 1
+    assert record["reranked"] is True and record["returned"][0]["rerank_score"] is not None
     assert record["returned"][0]["section"] == "sim-card-issues" and len(record["returned"]) == record["top_k"]
 
     # A section that answers the question counts even when the one it was written from is not returned.
@@ -38,6 +39,7 @@ async def test_a_question_records_where_its_answer_was_returned(knowledge):
 
     record = await evals.ask("test", "how do I bake sourdough bread", None)
     assert not record["covered"] and record["returned"] == [] and record["place"] is None
+    assert record["reranked"] is False and record["seconds"] >= 0
     json.dumps(record)  # plain data
 
 
@@ -50,6 +52,7 @@ async def test_a_run_writes_one_line_per_question_and_reports_the_misses(knowled
     text = evals.report(records)
     assert f"Questions the manual answers: {len(QUESTIONS)}" in text
     assert f"Questions the manual does not cover: {len(NOT_COVERED)}" in text
+    assert "Search time: typical " in text and "The reranker was not used" not in text
     for row in records:
         missed = row["covered"] and not row["place"]
         assert (f'"{row["question"]}"' in text) == (missed or (not row["covered"] and bool(row["returned"])))
@@ -115,3 +118,21 @@ def test_the_report_counts_places():
     assert "returned nothing: 1 of 2" in text
     assert '"off topic and answered"\n    first returned: x (shares a word; similarity 0.7)' in text
     assert '"first"' not in text and '"off topic and quiet"' not in text
+
+
+def test_the_questions_that_changed_since_an_earlier_run_are_listed():
+    def row(run, question, place, returned=("x",), covered=True):
+        hits = [{"section": name} for name in returned]
+        return {"run": run, "question": question, "covered": covered, "place": place, "returned": hits, "searches": [{"query": question, "returned": hits}]}
+
+    earlier = [row("old", "gained", None), row("old", "lost", 2), row("old", "up", 3), row("old", "down", 1), row("old", "same", 1),
+               row("old", "now answered", None, (), False)]  # fmt: skip
+    now = [row("new", "gained", 1), row("new", "lost", None), row("new", "up", 1), row("new", "down", 4), row("new", "same", 1),
+           row("new", "now answered", None, ("x",), False), row("new", "asked only now", 1)]  # fmt: skip
+    text = evals.changes(now, earlier)
+    assert "Against run old, question by question (6 asked in both):" in text
+    assert "found in both: 3, of which 1 moved up and 1 moved down" in text
+    assert 'Found now, not before: 1\n    "gained" (not found, now place 1)' in text
+    assert 'Found before, not now: 1\n    "lost" (place 2, now not found)' in text
+    assert 'Off-topic, given nothing before and sections now: 1\n    "now answered"' in text
+    assert "asked only now" not in text and "given sections before" not in text

@@ -121,7 +121,7 @@ docker compose --profile test run --rm tests pytest -q -k test_approving_twice_c
 make test
 ```
 
-169 tests, about three and a half minutes, inside Docker. They start the provider, the
+174 tests, about four and a half minutes, inside Docker. They start the provider, the
 worker and the API as real processes, so a test can kill the worker and check
 what a restart does.
 
@@ -190,6 +190,11 @@ asked anything, and no data changes.
   report says how often it did.
 - **Every miss is printed** with what was returned, to be read: the fault
   may be the search or the label.
+- **The time each search took** is reported: typical, and slowest.
+- **The questions that changed** since the accepted run are listed by name,
+  when that run's file is still on this machine: found now and not before,
+  found before and not now. A total can hide a question lost behind one
+  gained.
 - **Results go to `eval-runs/<id>/retrieval.jsonl`,** not in git.
 
 `make eval-retrieval-assistant` asks the same questions a second way: each is

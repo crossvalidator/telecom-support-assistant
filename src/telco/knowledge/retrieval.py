@@ -10,8 +10,17 @@
    rankings it appears in, of 1 / (60 + its rank). It uses positions, not
    scores, so the two kinds of score never need to be put on one scale.
 
-If the query cannot be embedded, the full-text ranking is used alone and the
-result says so. A reranker would go after the merge; there is none yet.
+4. Rerank: a small local model reads the question beside each merged
+   candidate and scores the pair. The best ``SEARCH_TOP_K`` by that score are
+   returned. See ``reranking.py``.
+
+Whether anything is returned at all is decided before the reranker, by the
+rule in ``search``; the reranker only orders.
+
+Each of the two models can fail without failing the search. If the query
+cannot be embedded, the full-text ranking is used alone. If the reranker
+fails or takes too long, the candidates keep their merged order. The result
+says which happened.
 """
 
 from __future__ import annotations
@@ -22,11 +31,13 @@ from typing import Any
 
 from .. import db
 from ..config import settings
-from . import embedding
+from . import embedding, reranking
 
 log = logging.getLogger("telco.retrieval")
 
 CANDIDATES = 10  # how many each ranking contributes
+# Reading the reranker's model file, the first time a process searches. The worker does it at start.
+RERANK_LOAD_SECONDS = 60.0
 RRF_K = 60  # the constant from the original reciprocal rank fusion paper; larger flattens the difference between ranks
 
 
@@ -70,8 +81,28 @@ async def _load(chunk_ids: list[str]) -> dict[str, dict[str, Any]]:
     return {row["chunk_id"]: row for row in rows}
 
 
+async def rerank_scores(query: str, rows: list[dict[str, Any]]) -> list[float] | None:
+    """The reranker's score for each row, or None when it is turned off, fails or takes too long."""
+    if not reranking.model_name() or not rows:
+        return None
+    try:
+        # CPU work, so it runs in a thread. A thread cannot be stopped: one that passes its limit finishes
+        # its scoring unheard, and the search has already answered without it.
+        if not reranking.loaded():
+            await asyncio.wait_for(asyncio.to_thread(reranking.load), RERANK_LOAD_SECONDS)
+        passages = [reranking.passage(row["heading_path"], row["text"]) for row in rows]
+        return await asyncio.wait_for(asyncio.to_thread(reranking.score, query, passages), settings.rerank_timeout_seconds)
+    except Exception:
+        log.warning("reranker unavailable; keeping the merged order", exc_info=True)
+        return None
+
+
 async def search(query: str, top_k: int | None = None) -> dict[str, Any]:
-    """Returns ``{"results": [...], "dense": bool}``. ``dense`` is False when the embedding ranking could not be used."""
+    """Returns ``{"results": [...], "dense": bool, "reranked": bool}``.
+
+    ``dense`` is False when the embedding ranking could not be used, and
+    ``reranked`` when the results are in merged order and not the reranker's.
+    """
     top_k = top_k or settings.search_top_k
     text_ids = await full_text_ranking(query)
     dense: list[tuple[str, float]] = []
@@ -87,12 +118,18 @@ async def search(query: str, top_k: int | None = None) -> dict[str, Any]:
     similarity = dict(dense)
     # Nothing matched a word, and nothing is close in meaning: the documents do not cover this.
     if not text_ids and (not dense or dense[0][1] < settings.search_min_similarity):
-        return {"results": [], "dense": dense_used}
+        return {"results": [], "dense": dense_used, "reranked": False}
 
-    merged = reciprocal_rank_fusion([text_ids, [chunk_id for chunk_id, _ in dense]])[:top_k]
+    # Every candidate of either ranking, at most twice CANDIDATES.
+    merged = reciprocal_rank_fusion([text_ids, [chunk_id for chunk_id, _ in dense]])
     rows = await _load([chunk_id for chunk_id, _ in merged])
+    scores = await rerank_scores(query, [rows[chunk_id] for chunk_id, _ in merged])
+    relevance: dict[str, float] = {}
+    if scores is not None:
+        relevance = {chunk_id: value for (chunk_id, _), value in zip(merged, scores)}
+        merged = sorted(merged, key=lambda pair: -relevance[pair[0]])  # ties keep their merged order
     results = []
-    for chunk_id, score in merged:
+    for chunk_id, score in merged[:top_k]:
         row = rows[chunk_id]
         results.append(
             {
@@ -105,20 +142,22 @@ async def search(query: str, top_k: int | None = None) -> dict[str, Any]:
                 "url": f"{row['source_url']}#{row['anchor']}",
                 "lines": [row["line_start"], row["line_end"]],
                 "text": row["text"],
+                # The merged score: positions in the two rankings. With a reranker it is no longer what orders the results.
                 "score": round(score, 5),
+                "rerank_score": round(relevance[chunk_id], 3) if chunk_id in relevance else None,
                 "full_text_rank": text_ids.index(chunk_id) + 1 if chunk_id in text_ids else None,
                 "dense_similarity": round(similarity[chunk_id], 3) if chunk_id in similarity else None,
             }
         )
-    return {"results": results, "dense": dense_used}
+    return {"results": results, "dense": dense_used, "reranked": scores is not None}
 
 
 async def main(query: str) -> None:
     found = await search(query)
-    print("dense ranking used:", found["dense"])
+    print("dense ranking used:", found["dense"], "  reranked:", found["reranked"])
     for n, hit in enumerate(found["results"], start=1):
         print(f"{n}. {' > '.join(hit['heading_path'])}")
-        print(f"   score {hit['score']}  full-text rank {hit['full_text_rank']}  similarity {hit['dense_similarity']}")
+        print(f"   reranker {hit['rerank_score']}  merged {hit['score']}  full-text rank {hit['full_text_rank']}  similarity {hit['dense_similarity']}")
         print(f"   {hit['url']}")
     await db.close()
 

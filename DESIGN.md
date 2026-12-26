@@ -72,6 +72,7 @@ the policy does not cover it.
 | **Tools run one at a time** | A replay after a crash sees the same order of steps | Some speed when a model asks for two lookups at once |
 | **Tests use a scripted model** | Free, repeatable tests of the code around the model | They say nothing about a real model's judgement or timing |
 | **Search merges full-text and embeddings**, with a small local embedding model ([bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5), 33 million parameters) | Finds exact terms and paraphrases; no key or network needed | A larger embedding model may rank better; not yet compared |
+| **A small local reranker orders the merged candidates** ([ms-marco-MiniLM-L-6-v2](https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2), 80 MB) | The section that answers is returned more often, and much more often first | About 0.4 seconds of CPU on every search; search falls back to the merged order if it fails |
 
 ## How failures and unfinished requests are handled
 

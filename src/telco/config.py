@@ -51,6 +51,13 @@ class Settings:
 
     # The local embedding model. The Docker image sets this and carries the model file.
     embedding_model: str = "BAAI/bge-small-en-v1.5"
+    # The local reranker, which orders a search's candidates. The Docker image sets this and carries the model
+    # file. Empty turns reranking off: candidates keep the order the merge gave them.
+    rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    # The reranker reads a section's heading path and this many words of it.
+    rerank_words: int = 120
+    # Scoring one search's candidates may take this long. Past it, the search answers in the merged order.
+    rerank_timeout_seconds: float = 2.0
     # How many sections a search returns to the agent.
     search_top_k: int = 4
     # With no word in common, a query whose closest section is less similar than this gets no results.

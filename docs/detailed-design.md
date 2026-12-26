@@ -174,9 +174,40 @@ chunk with a small local model built into the image (no key, no network at
 run time), and stores text, full-text index and embedding in Postgres. Only
 chunks whose text changed are embedded again.
 
-**Search** runs a full-text ranking and an embedding ranking, then merges
-them by reciprocal rank fusion. If the embedding step fails, search returns
-the full-text ranking alone.
+**Search** runs a full-text ranking and an embedding ranking, merges them by
+reciprocal rank fusion, and then reranks: a second small local model reads
+the question beside each merged candidate, up to twenty, and scores the
+pair. The four best by that score go to the assistant.
+
+- **Why rerank.** The merge knows only each candidate's position in two
+  lists. The reranker reads the question and the section together, which
+  orders them better: on the written questions (see the retrieval eval) the
+  section that answers is returned more often and is far more often first.
+- **The model** is `Xenova/ms-marco-MiniLM-L-6-v2`, about 80 MB, run on the
+  CPU by the library that runs the embedding model, and built into the image
+  the same way. A model twice its size was tried and did no better on these
+  questions.
+- **It reads the heading path and the first 120 words of a section,** not
+  the whole of it. Scoring time grows with the text read, and whole sections
+  took about a second a search; this takes under half. The ranking was no
+  worse for it: read whole, the two long lists of device actions look a
+  little relevant to everything. The assistant is still given the whole
+  section. The figure was chosen on the same questions it is measured with,
+  so the gain is somewhat flattered.
+- **It orders; it does not decide whether to answer.** Search returns
+  nothing only when no word of the question is in the manual and no section
+  is close in meaning, as before. A cut-off on the reranker's score was
+  tried for off-topic questions and rejected: a customer's wording scores
+  low even against the right section, so a cut-off that silenced every
+  off-topic question silenced a fifth of the real ones.
+- **Either model can fail without failing the search.** If the embedding
+  step fails, search uses the full-text ranking alone. If the reranker
+  fails, or takes more than two seconds, the candidates keep their merged
+  order. The result records which happened.
+- **The cost is time:** some tenths of a second of CPU on every search, in a
+  thread, so the event loop stays free. A scoring that passes its time limit
+  cannot be stopped; it finishes unheard. Many searches at once share the
+  worker's processors, and that has not been measured.
 
 The embedding ranking compares the query against every section: a full scan,
 with no vector index. That is deliberate at this size. The manual is 34

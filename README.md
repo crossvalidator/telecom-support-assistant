@@ -66,10 +66,12 @@ roughly 10 to 60 cents for all twelve. The results are in
 make up
 ```
 
-The first build takes a few minutes and makes an image of about 540 MB. It
-includes a small embedding model,
+The first build takes a few minutes and makes an image of about 630 MB. It
+includes two small models, so search needs no key: an embedding model,
 [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5)
-(33 million parameters), so search needs no key.
+(33 million parameters), and a reranker,
+[ms-marco-MiniLM-L-6-v2](https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2)
+(80 MB).
 
 ## Run it
 
@@ -93,7 +95,7 @@ exist. Ctrl+C interrupts a reply and `/quit` leaves.
 Everything else:
 
 ```
-make test     # all 169 tests, about three and a half minutes
+make test     # all 174 tests, about four and a half minutes
 make eval     # play every scenario and check it; with a real model set, this costs money (see EXAMPLES.md)
 make eval-retrieval    # ask the search 116 written questions and report what it found; free
 make eval-accept run=<id>    # make a run's scores the bar later runs must meet (evals/baseline.toml)

@@ -34,7 +34,9 @@ import argparse
 import asyncio
 import json
 import os
+import statistics
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +73,7 @@ def _hits(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "ref": hit["ref"],
             "full_text_rank": hit.get("full_text_rank"),
             "dense_similarity": hit.get("dense_similarity"),
+            "rerank_score": hit.get("rerank_score"),
         }
         for hit in results
     ]
@@ -113,8 +116,13 @@ def record(run: str, text: str, question: Question | None, searches: list[dict[s
 
 async def ask(run: str, text: str, question: Question | None) -> dict[str, Any]:
     """Search once. ``question`` is None for a question the manual does not cover."""
+    started = time.perf_counter()
     found = await retrieval.search(text)
-    return record(run, text, question, [{"query": text, "returned": _hits(found["results"])}], through="search", dense=found["dense"])
+    seconds = round(time.perf_counter() - started, 3)
+    return record(
+        run, text, question, [{"query": text, "returned": _hits(found["results"])}],
+        through="search", dense=found["dense"], reranked=found["reranked"], seconds=seconds,
+    )
 
 
 async def ask_assistant(api: httpx.AsyncClient, run: str, text: str, question: Question | None) -> dict[str, Any]:
@@ -196,6 +204,7 @@ async def run(run: str) -> list[dict[str, Any]]:
     try:
         if not await db.query("SELECT 1 FROM support.doc_chunks LIMIT 1"):
             sys.exit("The manual has not been ingested. Run: make up")
+        await retrieval.search("warm up")  # the first search of a process reads the model files; it is not timed
         records = [await ask(run, question.text, question) for question in QUESTIONS]
         records += [await ask(run, text, None) for text in NOT_COVERED]
     finally:
@@ -224,6 +233,10 @@ def report(records: list[dict[str, Any]]) -> str:
         return [f'    searched "{search["query"]}": {", ".join(hit["section"] for hit in search["returned"]) or "nothing"}' for search in row["searches"]]
     if not all(row["dense"] for row in records):
         lines += ["The embedding ranking was not used for every question: these figures are for full-text search alone.", ""]
+    # Runs made before the reranker, and runs through the assistant, do not record this.
+    unranked = [row for row in records if row.get("reranked") is False and row["returned"]]
+    if unranked:
+        lines += [f"The reranker was not used for {len(unranked)} of {len(records)} questions: those kept the merged order.", ""]
 
     if covered:
         found = [row for row in covered if row["place"]]
@@ -266,6 +279,9 @@ def report(records: list[dict[str, Any]]) -> str:
                 lines += searched(row)
             else:
                 lines.append(f"    first returned: {top['section']} ({why}; similarity {top['dense_similarity']})")
+    times = sorted(row["seconds"] for row in records if row.get("seconds") is not None)
+    if times:
+        lines += ["", f"Search time: typical {statistics.median(times) * 1000:.0f} ms, slowest tenth from {times[len(times) * 9 // 10] * 1000:.0f} ms, slowest {times[-1] * 1000:.0f} ms"]
     usage: dict[str, int] = {}
     for row in records:
         for key, value in (row.get("usage") or {}).items():
@@ -275,10 +291,44 @@ def report(records: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def changes(records: list[dict[str, Any]], earlier: list[dict[str, Any]]) -> str:
+    """Which questions were answered differently from an earlier run: the ones a total hides."""
+    before = {row["question"]: row for row in earlier if not row.get("problem")}
+    pairs = [(before[row["question"]], row) for row in records if not row.get("problem") and row["question"] in before]
+    covered = [(was, now) for was, now in pairs if now["covered"]]
+
+    def place(row: dict[str, Any]) -> str:
+        return f"place {row['place']}" if row["place"] else ("not found" if row.get("searches", True) else "not searched for")  # the first runs kept no list of searches
+
+    groups = {
+        "Found now, not before": [(was, now) for was, now in covered if now["place"] and not was["place"]],
+        "Found before, not now": [(was, now) for was, now in covered if was["place"] and not now["place"]],
+        "Off-topic, given nothing before and sections now": [(was, now) for was, now in pairs if not now["covered"] and now["returned"] and not was["returned"]],
+        "Off-topic, given sections before and nothing now": [(was, now) for was, now in pairs if not now["covered"] and was["returned"] and not now["returned"]],
+    }
+    both = [(was, now) for was, now in covered if was["place"] and now["place"]]
+    lines = [
+        f"Against run {earlier[0]['run']}, question by question ({len(pairs)} asked in both):",
+        f"  found in both: {len(both)}, of which {sum(now['place'] < was['place'] for was, now in both)} moved up "
+        f"and {sum(now['place'] > was['place'] for was, now in both)} moved down",
+    ]
+    for title, rows in groups.items():
+        if rows:
+            lines.append(f"  {title}: {len(rows)}")
+            lines += [f'    "{now["question"]}" ({place(was)}, now {place(now)})' if now["covered"] else f'    "{now["question"]}"' for was, now in rows]
+    return "\n".join(lines)
+
+
 def against_the_baseline(records: list[dict[str, Any]]) -> tuple[str, bool]:
+    """The comparison of scores, then, when the baseline's run is still on this machine, the questions that changed."""
     assistant = bool(records) and records[0].get("through") == "assistant"
+    kind = "retrieval_assistant" if assistant else "retrieval"
     whole = {row["question"] for row in records} == {question.text for question in QUESTIONS} | set(NOT_COVERED)
-    return baseline.compare("retrieval_assistant" if assistant else "retrieval", records, complete=whole)
+    said, fine = baseline.compare(kind, records, complete=whole)
+    good = baseline.load().get(kind, {}).get("run")
+    if records and good and good != records[0]["run"] and path_of(good, assistant).exists():
+        said += "\n\n" + changes(records, read(good, assistant))
+    return said, fine
 
 
 def main() -> int:

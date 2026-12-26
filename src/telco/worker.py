@@ -17,6 +17,7 @@ from dbos import DBOS
 
 from . import db
 from .config import settings
+from .knowledge import reranking
 from .observability import logs, tracing
 from .runtime import PAYMENTS_QUEUE, TURNS_QUEUE, dbos_config
 
@@ -49,6 +50,12 @@ async def main() -> None:
     )
     # Told of a request to stop a turn, so a reply stops at once and not at the turn's next look at its row.
     stops = asyncio.create_task(turn.watch_for_stops())
+    # The reranker's model file is read now, so the first search does not wait for it. Search works without it.
+    if reranking.model_name():
+        try:
+            await asyncio.to_thread(reranking.load)
+        except Exception:
+            log.warning("the reranker could not be loaded; search will keep the merged order", exc_info=True)
     log.info("worker ready", extra={"executor_id": settings.executor_id, "queues": [PAYMENTS_QUEUE, TURNS_QUEUE], "model": settings.model_agent, "traces": str(traces)})
     READY_FILE.touch()
 

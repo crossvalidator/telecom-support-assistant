@@ -28,15 +28,19 @@ What is not built. The limitations these come from are listed in
 
 ## Retrieval
 
-- **A relevance floor or a reranker** over the merged top results. Today a
-  query that shares any word with the manual gets its top four sections
-  back, however weak the match. An off-topic question should get none.
-  `make eval-retrieval` counts how often it does.
-- **The two lists of device actions crowd out the section that answers.**
-  They are the longest sections and share a word with most questions, so
-  they are returned for many questions they do not answer. Splitting them
-  into one entry per action, or weighting by length, are the things to try,
-  each measured with `make eval-retrieval`.
+- **A way to return nothing for an off-topic question.** A query that
+  shares any word with the manual gets four sections back, however weak the
+  match. The reranker's score does not separate these from real questions
+  (see the detailed design), so this needs something else: a model trained
+  to say "not answered here", or leaving it to the assistant, which today
+  mostly does not search for such questions. `make eval-retrieval` counts it.
+- **The two lists of device actions** are returned less often since the
+  reranker, but still for some questions they do not answer. Splitting them
+  into one entry per action is the thing to try, with a rule that a question
+  about the whole list still gets the whole list.
+- **The reranker under load.** Its time was measured one search at a time.
+  With many turns searching at once it shares the worker's processors; a
+  limit on reranks running together, or a separate process, may be needed.
 - **The parent section's introduction** returned alongside a matching
   sub-section.
 - **The larger embedding model** compared against the small one.
