@@ -130,6 +130,9 @@ services:
       API_URL: http://api:8020
       EVAL_DIR: /app/eval-runs
       EVAL_BASELINE: /app/evals/baseline.toml
+      # The judge is the only model the eval process calls itself. `make eval-judge` is the only command that uses it.
+      MODEL_JUDGE: ${MODEL_JUDGE:-anthropic:claude-sonnet-5-5}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       EVAL_COMMIT: ${EVAL_COMMIT:-}
     volumes: ["./logs:/app/logs", "./eval-runs:/app/eval-runs", "./evals:/app/evals"]
     depends_on:

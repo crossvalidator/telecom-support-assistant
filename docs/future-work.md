@@ -8,9 +8,10 @@ What is not built. The limitations these come from are listed in
 - **Repeated runs of a real model.** The eval plays sixteen scenarios and
   checks each in code. One pass says little about how often a scenario
   fails; ten of each would.
-- **A judge model** for what code cannot check. The seven rules it will be
-  asked about are written and each scenario lists its own; the judge is not
-  built.
+- **Checking the judge.** It is built and has judged one run. Its verdicts
+  need reading against a person's on more conversations before a judged
+  score is accepted as a baseline, and its allowed drop should come from
+  repeated runs.
 - **Cost per successful conversation** as the measure for choosing a model,
   not price per token.
 - **The searches the assistant really makes.** The retrieval eval asks

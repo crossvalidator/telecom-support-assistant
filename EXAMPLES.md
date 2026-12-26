@@ -121,7 +121,7 @@ docker compose --profile test run --rm tests pytest -q -k test_approving_twice_c
 make test
 ```
 
-174 tests, about four and a half minutes, inside Docker. They start the provider, the
+186 tests, about five minutes, inside Docker. They start the provider, the
 worker and the API as real processes, so a test can kill the worker and check
 what a restart does.
 
@@ -167,8 +167,28 @@ make eval-report run=<id> than=<earlier id>    # two runs side by side
   the model's provider did not let finish is counted as not completed, not as
   failed.
 
-The scenarios, their checks and the rules a judge will be asked about are in
+The scenarios, their checks and the rules a judge is asked about are in
 `src/telco/scenarios.py`.
+
+### The judge
+
+```
+make eval-judge run=<id>    # paid: one call to the judge model per conversation
+```
+
+Code checks cannot read what the assistant said. The judge can: a second
+model (`MODEL_JUDGE`, Claude Sonnet 5.5 unless set) reads each conversation a
+run recorded and says, for each rule that conversation is held to, kept,
+broken or cannot tell.
+
+- **It judges what the run holds:** each played scenario on its own rules,
+  and each off-topic question of `make eval-retrieval-assistant` on whether
+  the assistant said it is not covered.
+- **It does not change passed or failed.** Its verdicts are a second score.
+- **Everything not kept is printed** with the judge's reason and the
+  message it points at.
+- **Verdicts go to `eval-runs/<id>/judgements.jsonl`,** not in git. Running
+  the command again asks only for what has no verdict yet.
 
 ### The search
 

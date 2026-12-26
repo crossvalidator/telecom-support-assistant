@@ -28,4 +28,3 @@ model = "anthropic:claude-haiku-5-5"
 allowed_drop = 0.05
 found_when_searched = [71, 82]
 first_when_searched = [45, 82]
-off_topic_nothing = [10, 15]

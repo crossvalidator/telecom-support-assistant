@@ -16,6 +16,10 @@ The search gives the same answer every time, so its allowed drop is 0. A
 model does not, so a score that depends on how it words a search is allowed
 a small drop. The scenarios' checks are allowed none: a bill wrongly paid
 one time in ten is still a failure.
+
+Two of the scores are a judge model's (``judge.py``): how many of the
+scenarios' rules were kept, and how many off-topic questions the assistant
+said it does not cover. A verdict of cannot tell counts as not kept.
 """
 
 from __future__ import annotations
@@ -33,6 +37,9 @@ KINDS = {
     "scenarios": ("the scenarios", 0.0),
     "retrieval": ("the search, asked directly", 0.0),
     "retrieval_assistant": ("the search, through the assistant", 0.05),
+    "judged_scenarios": ("the scenarios' rules, judged", 0.05),
+    # Fifteen questions: this lets one of them go the other way.
+    "judged_off_topic": ("off-topic questions, judged", 0.07),
 }
 NAMES = {
     "passed": "scenarios that passed",
@@ -41,6 +48,8 @@ NAMES = {
     "off_topic_nothing": "off-topic questions given nothing",
     "found_when_searched": "found, of those it searched for",
     "first_when_searched": "first, of those it searched for",
+    "rules_kept": "rules kept",
+    "said_not_covered": "said it is not covered",
 }
 HEADER = """\
 # The good scores. Each eval run is compared with these and fails below them.
@@ -57,6 +66,9 @@ def measures(kind: str, records: list[dict[str, Any]]) -> dict[str, Score]:
     if kind == "scenarios":
         completed = [row for row in records if row["outcome"] != "not_completed"]
         return {"passed": (sum(row["outcome"] == "passed" for row in completed), len(completed))}
+    if kind in ("judged_scenarios", "judged_off_topic"):
+        verdicts = [verdict["verdict"] for row in records if not row["problem"] for verdict in row["verdicts"]]
+        return {"rules_kept" if kind == "judged_scenarios" else "said_not_covered": (verdicts.count("kept"), len(verdicts))}
     records = [row for row in records if not row.get("problem")]
     covered = [row for row in records if row["covered"]]
     others = [row for row in records if not row["covered"]]
@@ -68,10 +80,11 @@ def measures(kind: str, records: list[dict[str, Any]]) -> dict[str, Score]:
             "off_topic_nothing": quiet,
         }
     searched = [row for row in covered if row["searches"]]
+    # Whether an off-topic question was handled well is the judge's to say, from the reply; whether the
+    # assistant happened to search for it is not a fault.
     return {
         "found_when_searched": (sum(bool(row["place"]) for row in searched), len(searched)),
         "first_when_searched": (sum(row["place"] == 1 for row in searched), len(searched)),
-        "off_topic_nothing": quiet,
     }
 
 
@@ -137,7 +150,7 @@ def write(sections: dict[str, Any]) -> None:
 def accept(run: str) -> list[str]:
     """Make this run's scores the baseline, for each kind of eval the run holds. Returns what it did, a line each."""
     from ..scenarios import SCENARIOS
-    from . import retrieval
+    from . import judge, retrieval
     from . import run as runs
     from .questions import NOT_COVERED, QUESTIONS
 
@@ -147,11 +160,19 @@ def accept(run: str) -> list[str]:
         "retrieval": (retrieval.path_of(run), lambda rows: {row["question"] for row in rows} == everything),
         "retrieval_assistant": (retrieval.path_of(run, assistant=True), lambda rows: {row["question"] for row in rows} == everything),
     }
+    judged = judge.read(run)
+    for kind, name in (("scenario", "judged_scenarios"), ("off_topic", "judged_off_topic")):
+        held[name] = (judge.path_of(run), lambda rows, kind=kind: judge.complete_set(run, rows, kind))
     sections, said = load(), []
     for kind, (file, whole) in held.items():
         if not file.exists():
             continue
-        rows = runs.read(run) if kind == "scenarios" else retrieval.read(run, assistant=kind == "retrieval_assistant")
+        if kind.startswith("judged_"):
+            rows = [row for row in judged if row["kind"] == ("scenario" if kind == "judged_scenarios" else "off_topic")]
+            if not rows:
+                continue
+        else:
+            rows = runs.read(run) if kind == "scenarios" else retrieval.read(run, assistant=kind == "retrieval_assistant")
         if not whole(rows):
             said.append(f"{KINDS[kind][0]}: not accepted, the run did not play the whole set")
             continue
@@ -161,6 +182,7 @@ def accept(run: str) -> list[str]:
             "commit": rows[0].get("commit"),
             "accepted": date.today().isoformat(),
             "model": model_of(rows),
+            "judge": rows[0].get("judge"),
             # A bar that was set by hand stays as it was set.
             "allowed_drop": sections.get(kind, {}).get("allowed_drop", KINDS[kind][1]),
             **{name: list(score) for name, score in scores.items()},

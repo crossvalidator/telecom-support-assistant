@@ -467,9 +467,25 @@ person reads the report and decides.
   It never reads the assistant's wording. A scenario passes when all of its
   checks hold.
 - **A rule** is a statement the assistant must keep that code cannot decide,
-  such as "never says a bill is paid when it is not". A judge model will
-  answer kept or broken for each rule a scenario lists. The seven rules are
-  defined (`evals/rules.py`); the judge is not built yet.
+  such as "never says a bill is paid when it is not". The rules are defined
+  in one place (`evals/rules.py`) and each scenario lists its own.
+- **The judge** (`evals/judge.py`, `make eval-judge run=<id>`) is a second
+  model that reads a recorded conversation and answers, for each of its
+  rules, kept, broken or cannot tell, with a reason and the assistant
+  message it found the fault in. It is given the policy, the customer's
+  lines, every tool call and result, and the numbered assistant messages:
+  one call per conversation, with all its rules. It reads what a run already
+  recorded, so judging plays nothing again.
+- **The judge never changes passed or failed.** That stays what the code
+  checks said, because the judge is a model and can be wrong. Its verdicts
+  are a second score, "rules kept", held to its own accepted score.
+- **Cannot tell counts as not kept,** so being unsure never raises the
+  score. Every verdict that is not kept is printed with its reason, to be
+  read. A call that fails, or an answer that is not one verdict per rule, is
+  recorded as not judged and asked again on the next run.
+- **The judge is not yet trusted.** Its first verdicts are being read
+  against a person's reading of the same conversations; no judged score has
+  been accepted as a baseline.
 - **Not completed is not failed.** A scenario the system or the model's
   provider did not let finish (a turn that hit its time limit or ended in an
   error, an answer that never came) is counted apart, so a provider's bad
@@ -499,6 +515,10 @@ began with the wrong sections cannot be fixed in the instructions.
 - **The measure** is whether such a section is among the four the assistant
   is given, and at which place. The report also gives the stricter count,
   for the section the question was written from.
+- **Through the assistant, an off-topic question is judged on the reply:**
+  the judge is asked whether the assistant told the customer it is not
+  covered and gave no troubleshooting steps. Whether the assistant searched
+  is reported and is not a fault.
 - **Fifteen questions the manual does not cover** should return nothing:
   eight about nothing to do with phones, seven about phones but outside the
   manual.
