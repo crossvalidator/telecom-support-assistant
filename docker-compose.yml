@@ -148,6 +148,9 @@ services:
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/platform_test
       REDIS_URL: redis://redis:6379/1
       PROVIDER_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/provider_test
+      # The suite runs many processes at once, and a busy machine can take the reranker past its usual limit.
+      # Tests of the search's order must not turn on that; the test of the limit itself sets its own.
+      RERANK_TIMEOUT_SECONDS: "30"
       LOG_DIR: ""
     depends_on:
       postgres: {condition: service_healthy}

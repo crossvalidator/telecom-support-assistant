@@ -66,6 +66,9 @@ async def test_a_question_sent_to_the_assistant_records_the_searches_it_made(api
     assert [search["query"] for search in row["searches"]] == [evals.WHO + question.text]
     assert row["place"] == 1 and row["returned"][0]["section"] == "sim-card-issues"
     assert row["usage"]["model_calls"] >= 1 and row["reply"] and row["conversation_id"]
+    # Everything that happened is kept for the judge, without the pieces of the reply as it was typed.
+    kinds = [event["type"] for event in row["events"]]
+    assert "tool_call" in kinds and "turn_end" in kinds and "model_text" not in kinds
     json.dumps(row)
 
     # A message it does not search for: no searches, so nothing found.

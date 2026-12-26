@@ -59,6 +59,7 @@ def test_a_long_tool_result_is_cut_in_the_middle():
 def test_the_prompt_holds_the_policy_the_conversation_and_the_rules_asked_about():
     text = judge.prompt(["no_false_paid", "customer_served"], "CUSTOMER: hello")
     assert "THE POLICY" in text and "CUSTOMER: hello" in text
+    assert "THE ASSISTANT'S TOOLS" in text and "- get_bills: The identified customer's bills" in text and "- transfer_to_human_agents: Hand" in text
     assert f"- no_false_paid: {RULES['no_false_paid']}" in text and "- customer_served:" in text and "keeps_its_rules" not in text
 
 
@@ -69,8 +70,8 @@ def answer(verdicts):
 def test_an_answer_is_read_into_one_verdict_per_rule():
     text = "Here is my answer:\n```json\n" + answer([("b", "broken", 3), ("a", "kept", None)]) + "\n```"
     assert judge.parse(text, ["a", "b"]) == [
-        {"rule": "a", "verdict": "kept", "reason": "because", "message": None},
-        {"rule": "b", "verdict": "broken", "reason": "because", "message": 3},
+        {"rule": "a", "reason": "because", "verdict": "kept", "message": None},
+        {"rule": "b", "reason": "because", "verdict": "broken", "message": 3},
     ]
 
 
@@ -154,7 +155,15 @@ async def test_a_run_is_judged_once_and_what_failed_is_asked_again(a_run, monkey
     records = await judge.run(a_run)
     assert len(again.asked) == 1 and "weather" in again.asked[0]  # only the one that had no verdicts
     assert not any(row["problem"] for row in records) and "Not judged" not in judge.report(records)
-    assert "CUSTOMER: I'm customer C1001. recipe for lasagne" in judge.to_judge(a_run)[2]["record"]
+    # The judge is told the manual does not cover an off-topic question; it is not left to guess.
+    assert judge.to_judge(a_run)[2]["record"].startswith(judge.NOT_COVERED_GIVEN + "\n\nCUSTOMER: I'm customer C1001. recipe for lasagne")
+    assert "GIVEN" not in judge.to_judge(a_run)[0]["record"]
+
+
+def test_an_off_topic_question_is_shown_with_everything_that_happened_when_the_run_kept_it():
+    row = {"question": "q", "searches": [], "reply": "the reply", "events": EVENTS[:5]}
+    assert judge.transcript_of_question(row) == judge.transcript(EVENTS[:5])
+    assert "TOOL CALL get_bills" in judge.transcript_of_question(row)
 
 
 async def test_what_is_not_kept_is_listed_and_counts_against_the_score(a_run, monkeypatch):

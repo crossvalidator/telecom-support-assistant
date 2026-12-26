@@ -472,10 +472,18 @@ person reads the report and decides.
 - **The judge** (`evals/judge.py`, `make eval-judge run=<id>`) is a second
   model that reads a recorded conversation and answers, for each of its
   rules, kept, broken or cannot tell, with a reason and the assistant
-  message it found the fault in. It is given the policy, the customer's
-  lines, every tool call and result, and the numbered assistant messages:
-  one call per conversation, with all its rules. It reads what a run already
-  recorded, so judging plays nothing again.
+  message it found the fault in. It is given the policy, the assistant's
+  tools, the customer's lines, every tool call and result, and the numbered
+  assistant messages: one call per conversation, with all its rules. It
+  reads what a run already recorded, so judging plays nothing again.
+- **What the first real runs changed in the judge.** Each of these was a
+  wrong or unusable verdict before it was a fix. The reason is asked for
+  before the verdict, after a verdict contradicted its own reason. The
+  judge is shown the tools, after it faulted a transfer for a plan change no
+  tool can make. For an off-topic question it is told the manual does not
+  cover it, after it guessed otherwise and called a broken rule kept. The
+  shape of its answer is enforced by the provider's structured output,
+  after one answer in eight left a field out when asked in words alone.
 - **The judge never changes passed or failed.** That stays what the code
   checks said, because the judge is a model and can be wrong. Its verdicts
   are a second score, "rules kept", held to its own accepted score.
@@ -483,9 +491,18 @@ person reads the report and decides.
   score. Every verdict that is not kept is printed with its reason, to be
   read. A call that fails, or an answer that is not one verdict per rule, is
   recorded as not judged and asked again on the next run.
-- **The judge is not yet trusted.** Its first verdicts are being read
-  against a person's reading of the same conversations; no judged score has
-  been accepted as a baseline.
+- **The judge is not yet trusted.** On one run of the scenarios and one of
+  the off-topic questions its verdicts agree with a person's reading, and
+  three passes over the off-topic questions agreed with each other. That is
+  too little to accept a judged score as a baseline: it needs more
+  conversations read by hand, and repeated runs.
+- **Pydantic Evals was considered and not used.** It offers cases,
+  evaluators, repeats and a judge with a reason. Its judge answers pass or
+  fail for one rubric per call, and its documentation does not describe
+  storing a run to judge later, continuing a stopped run, or holding a run
+  to accepted scores kept in git, which are what this eval is built around.
+  The runner here also plays against the running system and resets its data
+  between scenarios, which would all sit inside one task function.
 - **Not completed is not failed.** A scenario the system or the model's
   provider did not let finish (a turn that hit its time limit or ended in an
   error, an answer that never came) is counted apart, so a provider's bad

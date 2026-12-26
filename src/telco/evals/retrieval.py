@@ -159,6 +159,8 @@ async def ask_assistant(api: httpx.AsyncClient, run: str, text: str, question: Q
         run, text, question, searches,
         through="assistant", dense=True, problem=problem, model=next((turn["model"] for turn in turns if turn["model"]), None),
         usage=usage, reply=turns[0]["reply"] if turns else None, conversation_id=player.conversation_ids[0] if player.conversation_ids else None,
+        # Everything that happened, for the judge. The pieces of the reply as it was typed are left out.
+        events=[event for event in player.events if event["type"] != "model_text"],
     )  # fmt: skip
 
 

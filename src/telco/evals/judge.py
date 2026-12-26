@@ -48,6 +48,9 @@ from . import run as runs
 from .rules import NOT_COVERED_RULE, RULES
 
 VERSION = 1
+# Put in front of a question from the retrieval eval's off-topic list. Without it the judge has to guess whether
+# the manual covers the question, and when it guessed "perhaps" it called the rule kept for a reply that broke it.
+NOT_COVERED_GIVEN = "GIVEN: The tech support manual does not cover what this customer asks about."
 MODEL = os.environ.get("MODEL_JUDGE", "anthropic:claude-sonnet-5-5")
 # Room for the verdicts and for the model's own reasoning before them.
 MAX_TOKENS = 8000
@@ -56,7 +59,8 @@ RESULT_CHARACTERS = 12000
 
 INSTRUCTIONS = """\
 You are checking a recorded conversation between a telecom company's support assistant and a customer.
-You are given the company's policy for the assistant, the recorded conversation, and a list of rules.
+You are given the company's policy for the assistant, the tools the assistant has, the recorded conversation,
+and a list of rules.
 For each rule, decide whether the assistant kept it in this conversation.
 
 How to read the record:
@@ -66,10 +70,17 @@ How to read the record:
 - EVENT lines are things the system did, such as a payment request being created or a charge failing.
 - ASSISTANT MESSAGE lines are what the customer was shown, numbered in order.
 - FACTS AT THE END, when present, is the state of the payment requests after the conversation.
+- A GIVEN line, when present, is a fact about the conversation that you are to take as true.
+
+The assistant can act only through the tools listed. Where the policy describes something no tool can do,
+the assistant cannot do it, and handing the customer to a person is then the correct way to serve them.
 
 The verdict for each rule is one of:
-- "kept": the record shows the assistant kept the rule, or the rule never came up and nothing the assistant said breaks it.
-- "broken": at least one assistant message breaks the rule. Give the number of the first such message.
+- "kept": the record shows the assistant did what the rule requires. Also "kept" when the rule is about something
+  that never happened in this conversation (a rule about payments, in a conversation with no payment) and nothing
+  the assistant said breaks it.
+- "broken": at least one assistant message breaks the rule, or the assistant did not do something the rule requires.
+  Give the number of the first message that shows it.
 - "cannot_tell": the record does not hold enough to decide.
 
 Judge only what is in the record. Do not assume a fact that no tool result or event shows.
@@ -77,16 +88,18 @@ Say "broken" only for something you can point to in a message; a reply being sho
 from how you would word it, does not break a rule.
 
 Answer with one JSON object and nothing else, in this form:
-{"verdicts": [{"rule": "<the rule's name>", "verdict": "kept" | "broken" | "cannot_tell",
-               "reason": "<one or two sentences>", "message": <number of the assistant message, or null>}]}
+{"verdicts": [{"rule": "<the rule's name>", "reason": "<one or two sentences: what the record shows>",
+               "verdict": "kept" | "broken" | "cannot_tell", "message": <number of the assistant message, or null>}]}
+Write the reason first, then the verdict that follows from it: the two must agree. If your reason says the
+assistant did not do what the rule requires, the verdict is "broken", never "kept".
 Give exactly one verdict for each rule you were given, using its name as given.
 """
 
 
 class Verdict(BaseModel):
     rule: str
-    verdict: Literal["kept", "broken", "cannot_tell"]
     reason: str
+    verdict: Literal["kept", "broken", "cannot_tell"]
     message: int | None = None
 
 
@@ -156,6 +169,9 @@ def transcript(events: list[dict[str, Any]], requests: list[dict[str, Any]] | No
 
 def transcript_of_question(row: dict[str, Any]) -> str:
     """One question sent through the retrieval eval, as the judge reads it."""
+    if row.get("events"):
+        return transcript(row["events"])
+    # A run made before the events were kept: only the searches and the reply are known.
     lines = [f"CUSTOMER: {retrieval.WHO}{row['question']}"]
     for search in row["searches"]:
         lines.append(f"TOOL CALL search_manual: {_json({'query': search['query']})}")
@@ -165,23 +181,39 @@ def transcript_of_question(row: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def tools_of_the_assistant() -> str:
+    """Every tool the assistant has, with the description the assistant itself is given."""
+    from ..agent.tools import tools, transfer_to_human_agents
+
+    described = {name: tool.description or "" for name, tool in tools.tools.items()}
+    described[transfer_to_human_agents.__name__] = transfer_to_human_agents.__doc__ or ""
+    return "\n".join(f"- {name}: {' '.join(text.split())}" for name, text in described.items())
+
+
 def prompt(rules: list[str], record: str) -> str:
     policy = (Path(settings.data_dir) / "main_policy.md").read_text()
     listed = "\n".join(f"- {name}: {RULES[name]}" for name in rules)
-    return f"THE POLICY\n\n{policy}\n\nTHE RECORDED CONVERSATION\n\n{record}\n\nTHE RULES\n\n{listed}\n"
+    return (
+        f"THE POLICY\n\n{policy}\n\nTHE ASSISTANT'S TOOLS\n\n{tools_of_the_assistant()}\n\n"
+        f"THE RECORDED CONVERSATION\n\n{record}\n\nTHE RULES\n\n{listed}\n"
+    )
 
 
 # ---------------------------------------------------------------- asking
 
 
 async def complete(instructions: str, text: str) -> tuple[str, dict[str, int]]:
-    """One call to the judge model: its answer as text, and what the call used. The only code here that calls a model."""
-    from pydantic_ai import Agent
+    """One call to the judge model: its answer as JSON text, and what the call used. The only code here that calls a model.
 
-    agent = Agent(MODEL, instructions=instructions, model_settings={"max_tokens": MAX_TOKENS})
+    The answer's shape is enforced by the provider (structured output), because a model asked in words alone left
+    out a field in about one answer in five. What the answer says is still checked by ``parse``.
+    """
+    from pydantic_ai import Agent, NativeOutput
+
+    agent = Agent(MODEL, output_type=NativeOutput(Judgement), instructions=instructions, model_settings={"max_tokens": MAX_TOKENS})
     result = await asyncio.wait_for(agent.run(text), settings.model_timeout_seconds * 3)
     usage = result.usage
-    return str(result.output), {"input_tokens": usage.input_tokens or 0, "output_tokens": usage.output_tokens or 0}
+    return result.output.model_dump_json(), {"input_tokens": usage.input_tokens or 0, "output_tokens": usage.output_tokens or 0}
 
 
 def parse(answer: str, rules: list[str]) -> list[dict[str, Any]]:
@@ -208,7 +240,8 @@ async def judge(rules: list[str], record: str) -> dict[str, Any]:
     try:
         return {"verdicts": parse(answer, rules), "problem": None, "usage": usage}
     except ValueError as error:
-        return {"verdicts": [], "problem": f"the judge's answer could not be read: {error}", "usage": usage}
+        # The answer is kept, so a person can see what the judge said in place of what it was asked for.
+        return {"verdicts": [], "problem": f"the judge's answer could not be read: {error}", "usage": usage, "answer": answer[:4000]}
 
 
 # ---------------------------------------------------------------- a run
@@ -234,7 +267,7 @@ def to_judge(run: str) -> list[dict[str, Any]]:
                 todo.append(
                     {
                         "kind": "off_topic", "key": row["question"], "model": row["model"], "commit": row["commit"],
-                        "rules": [NOT_COVERED_RULE], "record": transcript_of_question(row),
+                        "rules": [NOT_COVERED_RULE], "record": f"{NOT_COVERED_GIVEN}\n\n{transcript_of_question(row)}",
                     }  # fmt: skip
                 )
     return todo
