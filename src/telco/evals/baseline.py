@@ -14,8 +14,9 @@ the whole set.
 
 The search gives the same answer every time, so its allowed drop is 0. A
 model does not, so a score that depends on how it words a search is allowed
-a small drop. The scenarios' checks are allowed none: a bill wrongly paid
-one time in ten is still a failure.
+a small drop. A new baseline for the scenarios allows none; the one in the
+file was set by hand to seven points after ten repeats showed one scenario
+in sixteen failing in two runs of ten, each time for a missing reference.
 
 Two of the scores are a judge model's (``judge.py``): how many of the
 scenarios' rules were kept, and how many off-topic questions the assistant

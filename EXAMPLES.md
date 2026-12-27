@@ -238,10 +238,12 @@ of the three evals. It is in git, so moving the bar is a commit. Every eval
 run ends by comparing itself with it, and exits with an error when it is
 below.
 
-- **The search asked directly, and the scenarios, may not fall at all.**
-- **The search through the assistant may fall five points,** because a model
-  words its searches differently each run. The figure is `allowed_drop` in
-  the file.
+- **The search asked directly may not fall at all.**
+- **The search through the assistant and the judged rules may fall five
+  points,** because a model does not answer the same way each run.
+- **The scenarios may fall seven points,** which is one scenario of sixteen
+  in a single pass. Ten repeats showed that happening in two passes of ten.
+- **The figure is `allowed_drop` in the file.**
 - **A run on another model, or of part of the set, is not compared,** and
   says so. The baseline in the file is for Claude Haiku 5.5; the scripted
   model is not held to it.

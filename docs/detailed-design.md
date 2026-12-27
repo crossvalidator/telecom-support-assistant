@@ -491,11 +491,12 @@ person reads the report and decides.
   score. Every verdict that is not kept is printed with its reason, to be
   read. A call that fails, or an answer that is not one verdict per rule, is
   recorded as not judged and asked again on the next run.
-- **The judge is not yet trusted.** On one run of the scenarios and one of
-  the off-topic questions its verdicts agree with a person's reading, and
-  three passes over the off-topic questions agreed with each other. That is
-  too little to accept a judged score as a baseline: it needs more
-  conversations read by hand, and repeated runs.
+- **How far the judge has been checked.** Over ten repeats of the scenarios
+  it marked six of 490 rule verdicts broken, and each of the six was checked
+  against the recorded tool results and is right. Three passes over the
+  off-topic questions agreed with each other and with a person's reading.
+  What has not been checked is the other direction: whether any verdict of
+  kept should have been broken. That needs conversations read by hand.
 - **Pydantic Evals was considered and not used.** It offers cases,
   evaluators, repeats and a judge with a reason. Its judge answers pass or
   fail for one rubric per call, and its documentation does not describe
@@ -565,12 +566,17 @@ from run output, which is not in git.
 - **Every run compares itself with the bar** and exits with an error below
   it. The comparison is of rates, so it survives a question being added.
 - **`allowed_drop` is the tolerance,** per kind of eval. It is 0 for the
-  search asked directly, which gives the same answer every time, and 0 for
-  the scenarios, whose checks are facts such as "no bill was paid wrongly".
-  It is five points for the search through the assistant, whose score moves
-  with how the model words a search. With ten repeats of each scenario the
-  spread between runs could be measured and the tolerance set from it; today
-  it is a judgement.
+  search asked directly, which gives the same answer every time. It is five
+  points for the search through the assistant, whose score moves with how
+  the model words a search, and five for the judged rules.
+- **The scenarios' bar comes from ten repeats.** One pass of the sixteen
+  scenarios passed them all; ten passes showed one scenario failing in two
+  of the ten, each time for a reply with no reference. The accepted score is
+  that run's, and the tolerance is seven points, which lets one scenario of
+  sixteen fail in a single pass.
+- **The tolerance does not know which check failed.** A missing reference
+  and a bill wrongly paid count the same against it. Holding the checks
+  about money to no tolerance at all is not built.
 - **Not compared:** a run on a different model from the baseline's, and a run
   of part of the set. Both say so and do not fail for it.
 

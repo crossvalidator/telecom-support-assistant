@@ -4,12 +4,12 @@
 # rate may fall below the score's before it fails: 0.05 is five in a hundred.
 
 [scenarios]  # the scenarios
-run = "20261225-135857-0a563a"
-commit = "5c92fe3"
-accepted = "2026-12-26"
+run = "20261227-000637-3b8c2e"
+commit = "5496b9c"
+accepted = "2026-12-27"
 model = "anthropic:claude-haiku-5-5"
-allowed_drop = 0.0
-passed = [16, 16]
+allowed_drop = 0.07
+passed = [158, 160]
 
 [retrieval]  # the search, asked directly
 run = "20261226-174531-f08936"
@@ -28,3 +28,12 @@ model = "anthropic:claude-haiku-5-5"
 allowed_drop = 0.05
 found_when_searched = [71, 82]
 first_when_searched = [45, 82]
+
+[judged_scenarios]  # the scenarios' rules, judged
+run = "20261227-000637-3b8c2e"
+commit = "5496b9c"
+accepted = "2026-12-27"
+model = "anthropic:claude-haiku-5-5"
+judge = "anthropic:claude-sonnet-5-5"
+allowed_drop = 0.05
+rules_kept = [484, 490]

@@ -8,10 +8,11 @@ What is not built. The limitations these come from are listed in
 - **Repeated runs of a real model.** The eval plays sixteen scenarios and
   checks each in code. One pass says little about how often a scenario
   fails; ten of each would.
-- **Checking the judge.** It is built and has judged one run. Its verdicts
-  need reading against a person's on more conversations before a judged
-  score is accepted as a baseline, and its allowed drop should come from
-  repeated runs.
+- **Checking the judge's "kept".** Every verdict of broken so far has been
+  checked and is right. Whether a verdict of kept ever should have been
+  broken is not known: that needs conversations read by hand.
+- **No tolerance for the checks about money.** The allowed drop is one
+  figure for all of a scenario's checks.
 - **Cost per successful conversation** as the measure for choosing a model,
   not price per token.
 - **The searches the assistant really makes.** The retrieval eval asks
