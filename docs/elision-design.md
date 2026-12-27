@@ -17,18 +17,18 @@ its arguments stay, so the model still sees that it looked something up.
 This is written by hand, not taken from one provider's API, because the
 assistant runs on any model. The choices follow what Anthropic's own context
 editing does: a trigger near a real limit, the most recent results kept, and
-no round unless it frees enough to be worth breaking the prompt cache.
+nothing replaced unless that frees enough to be worth breaking the prompt cache.
 
 ## Decisions
 
-### When a round runs
+### When results are replaced
 
 - **Checked once, at the start of each turn,** before the first model call. A
   turn makes at most 12 model calls, so one check per turn is enough.
 - **The measure is the provider's own token count:** the input and output
   tokens of the conversation's last model call, read from the saved messages.
   Nothing is estimated to decide whether to start.
-- **A round starts at 90,000 tokens.** That is just under the point where
+- **A decision is taken once the conversation reaches 90,000 tokens.** That is just under the point where
   Claude Haiku 5.5's price per token rises (100,000).
 - **The two limits are a map from model name to numbers,** with one default
   entry. For now every model uses the default: 90,000 and 20,000. That is
@@ -36,10 +36,10 @@ no round unless it frees enough to be worth breaking the prompt cache.
   so it is never wrong, only earlier than needed on some. The OpenAI models'
   price rises above 272,000, and an entry for them can say so once that
   figure is confirmed on OpenAI's own pricing page.
-- **A round runs only if it would free at least 20,000 tokens.** A round
+- **Results are replaced only if that frees at least 20,000 tokens.** Replacing
   changes the start of the prompt, so the provider's cache is rebuilt once.
   That is not worth doing for a small gain.
-- **A round removes everything it may remove.** There is no target size,
+- **A decision to replace removes everything it may remove.** There is no target size,
   because none can be promised: what is left is the customer's messages, the
   replies and the results that are kept.
 
@@ -56,7 +56,7 @@ no round unless it frees enough to be worth breaking the prompt cache.
   read is about 125 characters, so a replacement always at least halves the
   result.
 - **A result is replaced once.** Its marker never changes afterwards, so the
-  prompt cache holds from one round to the next.
+  prompt cache holds from one decision to the next.
 
 ### This agent's table
 
@@ -85,13 +85,13 @@ from the real result.
 
 Two tables, both only ever added to.
 
-`support.context_rounds`, one row per round, including rounds that decided to
+`support.context_decisions`, one row per decision, including those that decided to
 do nothing:
 
 | Column | Meaning |
 |---|---|
-| `round_id` | Derived from the turn's ID, so a retry writes the same row |
-| `conversation_id`, `number` | Which round of this conversation; unique together |
+| `decision_id` | Derived from the turn's ID, so a retry writes the same row |
+| `conversation_id`, `number` | Which decision of this conversation; unique together |
 | `turn_id` | The turn whose start caused it |
 | `tokens_at_trigger` | The provider's count that crossed the line |
 | `outcome` | `elided`, `not_worthwhile` or `nothing_to_remove` |
@@ -99,16 +99,16 @@ do nothing:
 | `settings` | The limits and settings in force, as JSON |
 | `created_at` | |
 
-`support.context_edits`, one row per replaced result:
+`support.context_replacements`, one row per replaced result:
 
 | Column | Meaning |
 |---|---|
-| `edit_id` | Derived from the round and the target |
-| `round_id` | The round that made it |
+| `replacement_id` | Derived from the decision and the target |
+| `decision_id` | The decision that made it |
 | `kind` | `elision`. Compaction will add its own kind later |
 | `target_turn_id`, `target_tool_call_id` | The result that is replaced |
 | `tool` | Its tool's name |
-| `replacement` | The exact marker the model is given, as JSON |
+| `replaced_with` | The exact marker the model is given, as JSON |
 | `rule_version` | The version of the tool's rule that wrote it |
 | `characters_before`, `characters_after` | |
 
@@ -120,8 +120,8 @@ replacements put in. It is used:
 
 - **before each turn's model calls;**
 - **to show what the model saw at an earlier turn:** the messages before that
-  turn, with the edits of rounds up to and including that turn's;
-- **by later rounds,** which add rows and never change old ones.
+  turn, with the replacements of decisions up to and including that turn's;
+- **by later decisions,** which add rows and never change old ones.
 
 ### Cost per turn
 
@@ -142,7 +142,7 @@ lookup in memory for each tool result. Not measured.
 | `elision_tools` | every tool with a rule | |
 
 The provider counts tokens for a whole model call, not for one result. So what
-a round would free is estimated from the results' length. Fitted to 488
+replacing would free is estimated from the results' length. Fitted to 488
 recorded turns on Claude Haiku 5.5, a tool result is about 2.1 characters per
 token and ordinary text about 3.1. Tool results are dense with addresses, IDs
 and numbers. The figure is used only for the "at least 20,000" test and for
@@ -154,21 +154,21 @@ differently. The estimate does not need to be closer than that: see the next
 paragraph.
 
 An exact count was considered and not used. It needs a different tokenizer
-for each provider, and for Claude a network call. A round at 90,000 frees
+for each provider, and for Claude a network call. Replacing at 90,000 frees
 around 60,000, far from the 20,000 line, so an estimate decides the same way.
 
 ### What happens when things fail
 
 | What fails | What happens |
 |---|---|
-| The elision code raises an error | Logged. The turn runs with the edits already saved and no new round. The next turn tries again. |
-| The worker dies during a round | The round and its edits are written in one transaction. Either all of it is saved or none. |
-| The step runs twice | IDs are derived and the insert ignores a row that exists. The step then reads the rows back, so both runs return the same edits. |
-| The workflow is re-run after a crash | It reads the step's saved result: the same messages and the same edits as the first time. |
+| The elision code raises an error | Logged. The turn runs with the replacements already saved and no new decision. The next turn tries again. |
+| The worker dies while a decision is being saved | The decision and its replacements are written in one transaction. Either all of it is saved or none. |
+| The step runs twice | IDs are derived and the insert ignores a row that exists. The step then reads the rows back, so both runs return the same replacements. |
+| The workflow is re-run after a crash | It reads the step's saved result: the same messages and the same replacements as the first time. |
 | Nothing is worth removing and the conversation is still above the trigger | Recorded as `not_worthwhile` or `nothing_to_remove`. The conversation carries on above the trigger. Compaction, when built, acts on this outcome. |
 | The model needs a removed result | The marker says how to get it again. Account data is read fresh, which is also more correct than an old copy. |
 
-A conversation runs one turn at a time, so two rounds never run at once.
+A conversation runs one turn at a time, so two decisions are never taken at once.
 
 ## Implementation
 
@@ -177,9 +177,9 @@ A conversation runs one turn at a time, so two rounds never run at once.
 | File | What it holds |
 |---|---|
 | `src/telco/context/elision.py` | The service. No telecom in it, no database in it. |
-| `src/telco/context/edits.py` | Reads and writes the two tables. |
+| `src/telco/context/replacements.py` | Reads and writes the two tables. |
 | `src/telco/agent/elision_rules.py` | This agent's table. |
-| `tests/context/test_elision.py`, `tests/context/test_edits.py` | |
+| `tests/context/test_elision.py`, `tests/context/test_replacements.py` | |
 
 ### The service: `context/elision.py`
 
@@ -195,11 +195,11 @@ class Elision:
     def __init__(self, rules: dict[str, Rule | None], *, limits: Limits, characters_per_token,
                  keep_recent_results, min_result_characters, tools): ...
 
-    def plan(self, turns, edits, tokens) -> Round | None:
-        """The round this turn should record, or None if the conversation is under the trigger."""
+    def plan(self, turns, replacements, size) -> dict | None:
+        """The decision this turn should record, or None if the conversation is under the trigger."""
 
     @staticmethod
-    def view(turns, edits) -> list[message]:
+    def view(turns, replacements) -> list[message]:
         """The messages the model is given: the saved ones with the replacements put in."""
 ```
 
@@ -221,8 +221,8 @@ only known to be unique within one turn.
    already replaced, at least the smallest size.
 3. Drop the most recent three from the list.
 4. Nothing left: outcome `nothing_to_remove`.
-5. Estimated saving under the minimum: outcome `not_worthwhile`, no edits.
-6. Otherwise outcome `elided`, with one edit per result.
+5. Estimated saving under the minimum: outcome `not_worthwhile`, no replacements.
+6. Otherwise outcome `elided`, with one replacement per result.
 
 One ready-made marker lives in the service for any agent to use: "the result
 was removed, call the tool again" (`call_again`). The search marker
@@ -254,37 +254,37 @@ A test compares this table's keys with the tools the assistant is built with.
 
 | Where | Change |
 |---|---|
-| `sql/schema.sql` | The two tables, with an index on `context_rounds (conversation_id, number)`. |
+| `sql/schema.sql` | The two tables, with an index on `context_decisions (conversation_id, number)`. |
 | `config.py` | The five settings. |
 | `conversations.history()` | Returns `[{turn_id, messages}]`, not one flat list. Its one caller is `begin_turn`. |
-| `agent/turn.py`, `begin_turn` step | After loading the history: load the saved edits, ask the service for a plan, save the round if there is one, read the edits back. The step returns `history` and `edits`. The service call is inside a `try`; on an error the step returns the edits already saved. |
+| `agent/turn.py`, `begin_turn` step | After loading the history: load the saved replacements, ask the service for a plan, save the decision if there is one, read the replacements back. The step returns `history` and `replacements`. The service call is inside a `try`; on an error the step returns the replacements already saved. |
 | `agent/turn.py`, `_run` | Builds the view with `Elision.view` and passes it to the model as the history. Builds the sections of the whole saved history and keeps them on the turn's `Running` object. |
 | `agent/turn.py`, `check_references`, `stream_events`, `_shown` | Take their sections from the whole saved history plus this turn's own messages, not from the messages sent to the model. |
-| `agent/fake_model.py` | Reports an input-token count worked out from the length of what it was sent. Today it reports none, so a round could never start in a test. |
+| `agent/fake_model.py` | Reports an input-token count worked out from the length of what it was sent. Today it reports none, so no decision could ever be taken in a test. |
 | `worker.py` | Nothing. The service is built once from the settings when `turn.py` is loaded. |
 
 What is saved at the end of a turn does not change: only the turn's own new
 messages, which are never elided in the turn that made them.
 
-The log line for a round carries the conversation and turn IDs, the outcome,
+The log line for a decision carries the conversation and turn IDs, the outcome,
 the token count and the number of results replaced.
 
 ### Tests
 
 Service, with no database:
 
-- under the trigger: no round;
+- under the trigger: no decision;
 - over it with enough to remove: every listed result replaced except the last three;
 - a tool marked "never", a tool missing from the table, a tool switched off,
   and a small result are all left alone;
-- saving under the minimum: `not_worthwhile` and no edits;
-- a second round leaves the first round's markers as they are;
-- `view` with no edits returns the messages unchanged;
-- `view` with the edits up to round 1 only, when two rounds exist.
+- saving under the minimum: `not_worthwhile` and no replacements;
+- a second decision leaves the first one's markers as they are;
+- `view` with no replacements returns the messages unchanged;
+- `view` with the replacements up to the first decision only, when two exist.
 
 Tables:
 
-- saving the same round twice leaves one copy;
+- saving the same decision twice leaves one copy;
 - rows cannot be changed or deleted by the code's own functions: there are none.
 
 Through the worker, on the scripted model, with the trigger set low for the
@@ -293,7 +293,7 @@ test only:
 - a long conversation: the model's next request has markers in place of the
   old results, and the saved messages are whole;
 - a reply that cites a section whose text was removed is accepted and gets its link;
-- the failure case: the service raises, the turn still completes, and no round is saved;
+- the failure case: the service raises, the turn still completes, and no decision is saved;
 - a workflow re-run after `begin_turn` sends the model the same messages.
 
 The eval gets one long scenario run with a low trigger, with the rule that
@@ -302,7 +302,7 @@ what the assistant says agrees with what the tools returned.
 ### Order of work
 
 1. The service and this agent's table, with their tests. Nothing calls it yet.
-2. The two tables and `edits.py`.
+2. The two tables and `replacements.py`.
 3. `begin_turn`, `_run` and the three places that read references.
 4. The long-conversation tests, the eval scenario, and this document folded
    into `docs/detailed-design.md`.

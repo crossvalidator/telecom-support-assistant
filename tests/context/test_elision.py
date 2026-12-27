@@ -48,13 +48,13 @@ def test_a_round_replaces_every_result_it_may_except_the_most_recent():
     before = copy.deepcopy(turns)
     decided = service().plan(turns, [], 1000)
     assert decided["outcome"] == ELIDED and decided["tokens_at_trigger"] == 1000
-    assert [(edit["target_turn_id"], edit["target_tool_call_id"], edit["tool"]) for edit in decided["edits"]] == [
+    assert [(replacement["target_turn_id"], replacement["target_tool_call_id"], replacement["tool"]) for replacement in decided["replacements"]] == [
         ("t1", "call-0", "read"), ("t1", "call-1", "search"),
     ]  # fmt: skip
-    first = decided["edits"][0]
-    assert first["replacement"] == call_again("read", LONG) and first["rule_version"] == 2
-    assert first["characters_before"] == characters(LONG) and first["characters_after"] == characters(first["replacement"])
-    assert decided["tokens_freed"] == int(sum(edit["characters_before"] - edit["characters_after"] for edit in decided["edits"]) / 2.0)
+    first = decided["replacements"][0]
+    assert first["replaced_with"] == call_again("read", LONG) and first["rule_version"] == 2
+    assert first["characters_before"] == characters(LONG) and first["characters_after"] == characters(first["replaced_with"])
+    assert decided["tokens_freed"] == int(sum(replacement["characters_before"] - replacement["characters_after"] for replacement in decided["replacements"]) / 2.0)
     assert turns == before  # the saved conversation is not touched
 
 
@@ -63,7 +63,7 @@ def test_results_that_are_left_alone():
     turns = [turn("t1", ("identify", LONG), ("unlisted", LONG), ("search", LONG), ("read", small), ("read", LONG)), turn("t2", ("read", LONG))]
     # "identify" is never replaced, "unlisted" has no rule, "search" is switched off, and one result is small.
     decided = service(tools=frozenset({"read", "identify", "unlisted"})).plan(turns, [], 5000)
-    assert [(edit["tool"], edit["target_tool_call_id"]) for edit in decided["edits"]] == [("read", "call-4")]
+    assert [(replacement["tool"], replacement["target_tool_call_id"]) for replacement in decided["replacements"]] == [("read", "call-4")]
 
 
 def test_a_marker_no_shorter_than_the_result_replaces_nothing():
@@ -74,7 +74,7 @@ def test_a_marker_no_shorter_than_the_result_replaces_nothing():
 def test_a_round_that_would_free_too_little_replaces_nothing():
     turns = [turn("t1", ("read", LONG), ("read", LONG))]
     decided = service(limits=Limits(trigger_tokens=1000, min_freed_tokens=10_000)).plan(turns, [], 5000)
-    assert decided == {"outcome": NOT_WORTHWHILE, "tokens_at_trigger": 5000, "tokens_freed": 0, "edits": []}
+    assert decided == {"outcome": NOT_WORTHWHILE, "tokens_at_trigger": 5000, "tokens_freed": 0, "replacements": []}
 
 
 def test_nothing_to_remove():
@@ -85,22 +85,22 @@ def test_nothing_to_remove():
 
 def test_keeping_no_recent_results_replaces_them_all():
     decided = service(keep_recent_results=0).plan([turn("t1", ("read", LONG), ("read", LONG))], [], 5000)
-    assert len(decided["edits"]) == 2
+    assert len(decided["replacements"]) == 2
 
 
-def test_a_second_round_leaves_the_first_round_s_edits_alone():
+def test_a_second_round_leaves_the_first_decision_s_replacements_alone():
     turns = [turn("t1", ("read", LONG), ("read", LONG)), turn("t2", ("read", LONG))]
-    first = service().plan(turns, [], 5000)["edits"]
+    first = service().plan(turns, [], 5000)["replacements"]
     turns.append(turn("t3", ("read", LONG), ("read", LONG)))
-    second = service().plan(turns, first, 5000)["edits"]
-    assert [(edit["target_turn_id"], edit["target_tool_call_id"]) for edit in second] == [("t2", "call-0"), ("t3", "call-0")]
+    second = service().plan(turns, first, 5000)["replacements"]
+    assert [(replacement["target_turn_id"], replacement["target_tool_call_id"]) for replacement in second] == [("t2", "call-0"), ("t3", "call-0")]
 
 
 def test_the_same_tool_call_id_in_two_turns_names_two_results():
     turns = [turn("t1", ("read", LONG)), turn("t2", ("read", LONG)), turn("t3", ("read", LONG))]
-    edits = service().plan(turns, [], 5000)["edits"]
-    assert [edit["target_turn_id"] for edit in edits] == ["t1", "t2"]
-    assert results(Elision.view(turns, edits[:1])) == [edits[0]["replacement"], LONG, LONG]
+    replacements = service().plan(turns, [], 5000)["replacements"]
+    assert [replacement["target_turn_id"] for replacement in replacements] == ["t1", "t2"]
+    assert results(Elision.view(turns, replacements[:1])) == [replacements[0]["replaced_with"], LONG, LONG]
 
 
 def test_the_view_with_no_edits_is_the_saved_messages():
@@ -113,15 +113,15 @@ def test_the_view_with_no_edits_is_the_saved_messages():
 def test_the_view_sends_markers_and_changes_nothing_that_was_saved():
     turns = [turn("t1", ("read", LONG), ("search", LONG)), turn("t2", ("read", LONG))]
     before = copy.deepcopy(turns)
-    edits = service().plan(turns, [], 5000)["edits"]
-    view = Elision.view(turns, edits)
+    replacements = service().plan(turns, [], 5000)["replacements"]
+    view = Elision.view(turns, replacements)
     assert results(view) == [call_again("read", LONG), call_again("search", LONG), LONG]
     assert turns == before
     # Everything but the replaced content is as saved: the calls, the order, the other parts.
     assert [message["kind"] for message in view] == [message["kind"] for one in turns for message in one["messages"]]
     assert view[2]["parts"][0]["tool_call_id"] == "call-0" and view[2]["parts"][0]["tool_name"] == "read"
     # The same input gives the same output, which is what keeps a provider's cache valid from turn to turn.
-    assert Elision.view(turns, edits) == view
+    assert Elision.view(turns, replacements) == view
 
 
 def test_the_settings_saved_beside_a_round():

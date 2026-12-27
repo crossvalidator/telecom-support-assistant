@@ -2,7 +2,7 @@
 
 A long conversation is mostly old tool results. This service decides which of
 them to replace and builds the shortened conversation. It never changes the
-saved messages: a replacement is a separate record (an *edit*) that says
+saved messages: a *replacement* is a separate record that says
 "the result of this tool call is sent as this marker".
 
 Nothing here knows about one agent's tools, a database, a clock or a model.
@@ -13,8 +13,8 @@ The data it works on:
 
 * ``turns``: the saved conversation, oldest first, as ``[{"turn_id", "messages"}]``.
   The messages are the model library's saved JSON.
-* ``edits``: the replacements made so far, each as ``plan`` returns them.
-* a *round*: one decision, taken at the start of a turn, as ``plan`` returns it.
+* ``replacements``: the replacements made so far, each as ``plan`` returns them.
+* a *decision*: what was decided at the start of one turn, as ``plan`` returns it.
 
 A tool result is named by its turn and its tool call ID together. A tool call
 ID is only known to be unique within one turn.
@@ -30,7 +30,7 @@ from typing import Any, Callable, Iterator
 TOOL_RESULT = "tool-return"
 MODEL_ANSWER = "response"
 
-# What a round decided.
+# The outcome of a decision.
 ELIDED = "elided"  # results were replaced
 NOT_WORTHWHILE = "not_worthwhile"  # some could be replaced, but too little would be freed
 NOTHING_TO_REMOVE = "nothing_to_remove"  # no result may be replaced
@@ -41,7 +41,7 @@ class Rule:
     """How one tool's old results are replaced.
 
     ``marker`` is given the tool's name and the result, and returns what the
-    model is sent in its place. ``version`` is saved with every edit the rule
+    model is sent in its place. ``version`` is saved with every replacement the rule
     writes; raise it when the marker changes.
     """
 
@@ -57,7 +57,7 @@ NEVER = None
 class Limits:
     """The two numbers that depend on the model in use, in tokens."""
 
-    trigger_tokens: int  # a round starts when the conversation has reached this
+    trigger_tokens: int  # a decision is taken when the conversation has reached this
     min_freed_tokens: int  # and replaces results only if that frees at least this
 
 
@@ -76,7 +76,7 @@ def tokens(turns: list[dict[str, Any]]) -> int:
 
     The last model answer that reports its tokens gives the size: what the
     model was sent for it (cached tokens included) plus the answer itself. A
-    conversation with no such answer has size 0, so a round never starts.
+    conversation with no such answer has size 0, so no decision is taken.
     """
     for turn in reversed(turns):
         for message in reversed(turn["messages"]):
@@ -95,8 +95,8 @@ def _results(turns: list[dict[str, Any]]) -> Iterator[tuple[str, dict[str, Any]]
                     yield turn["turn_id"], part
 
 
-def _key(edit: dict[str, Any]) -> tuple[str, str]:
-    return edit["target_turn_id"], edit["target_tool_call_id"]
+def _key(replacement: dict[str, Any]) -> tuple[str, str]:
+    return replacement["target_turn_id"], replacement["target_tool_call_id"]
 
 
 class Elision:
@@ -119,28 +119,28 @@ class Elision:
         self.tools = tools
 
     def settings(self) -> dict[str, Any]:
-        """The numbers a round was decided with, to be saved beside it."""
+        """The numbers a decision was taken with, to be saved beside it."""
         return {
             "trigger_tokens": self.limits.trigger_tokens, "min_freed_tokens": self.limits.min_freed_tokens,
             "characters_per_token": self.characters_per_token, "keep_recent_results": self.keep_recent_results,
             "min_result_characters": self.min_result_characters, "tools": sorted(self.tools) if self.tools is not None else None,
         }  # fmt: skip
 
-    def plan(self, turns: list[dict[str, Any]], edits: list[dict[str, Any]], size: int) -> dict[str, Any] | None:
-        """The round to record at the start of a turn, or ``None`` while the conversation is under the trigger.
+    def plan(self, turns: list[dict[str, Any]], replacements: list[dict[str, Any]], size: int) -> dict[str, Any] | None:
+        """The decision to record at the start of a turn, or ``None`` while the conversation is under the trigger.
 
         ``size`` is the conversation's size in tokens (see ``tokens``). A
-        round replaces every result it may, except the most recent few, and
+        decision replaces every result it may, except the most recent few, and
         only if that frees enough to be worth the provider rebuilding its
         cache. It has no target size, because none can be promised.
 
-        The round is returned as ``{"outcome", "tokens_at_trigger",
-        "tokens_freed", "edits"}``. ``tokens_freed`` is an estimate from the
+        The decision is returned as ``{"outcome", "tokens_at_trigger",
+        "tokens_freed", "replacements"}``. ``tokens_freed`` is an estimate from the
         results' length, and 0 when nothing was replaced.
         """
         if size < self.limits.trigger_tokens:
             return None
-        done = {_key(edit) for edit in edits}
+        done = {_key(replacement) for replacement in replacements}
         removable = [
             (turn_id, part)
             for turn_id, part in _results(turns)
@@ -150,23 +150,23 @@ class Elision:
         ]
         if self.keep_recent_results:
             removable = removable[: -self.keep_recent_results]
-        new = [edit for edit in (self._edit(turn_id, part) for turn_id, part in removable) if edit is not None]
-        nothing = {"outcome": NOTHING_TO_REMOVE, "tokens_at_trigger": size, "tokens_freed": 0, "edits": []}
+        new = [replacement for replacement in (self._replacement(turn_id, part) for turn_id, part in removable) if replacement is not None]
+        nothing = {"outcome": NOTHING_TO_REMOVE, "tokens_at_trigger": size, "tokens_freed": 0, "replacements": []}
         if not new:
             return nothing
-        freed = int(sum(edit["characters_before"] - edit["characters_after"] for edit in new) / self.characters_per_token)
+        freed = int(sum(replacement["characters_before"] - replacement["characters_after"] for replacement in new) / self.characters_per_token)
         if freed < self.limits.min_freed_tokens:
             return {**nothing, "outcome": NOT_WORTHWHILE}
-        return {**nothing, "outcome": ELIDED, "tokens_freed": freed, "edits": new}
+        return {**nothing, "outcome": ELIDED, "tokens_freed": freed, "replacements": new}
 
     @staticmethod
-    def view(turns: list[dict[str, Any]], edits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def view(turns: list[dict[str, Any]], replacements: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The messages the model is given: the saved ones, with each replaced result sent as its marker.
 
         Nothing passed in is changed. A message with no replaced result is
         returned as it is; one with a replaced result is copied.
         """
-        markers = {_key(edit): edit["replacement"] for edit in edits}
+        markers = {_key(replacement): replacement["replaced_with"] for replacement in replacements}
         messages: list[dict[str, Any]] = []
         for turn in turns:
             for message in turn["messages"]:
@@ -185,15 +185,15 @@ class Elision:
             return None
         return self.rules.get(tool)
 
-    def _edit(self, turn_id: str, part: dict[str, Any]) -> dict[str, Any] | None:
+    def _replacement(self, turn_id: str, part: dict[str, Any]) -> dict[str, Any] | None:
         """The replacement of one result, or ``None`` if its marker would be no shorter than the result."""
         rule = self._rule(part["tool_name"])
         assert rule is not None
-        replacement = rule.marker(part["tool_name"], part["content"])
-        before, after = characters(part["content"]), characters(replacement)
+        marker = rule.marker(part["tool_name"], part["content"])
+        before, after = characters(part["content"]), characters(marker)
         if after >= before:
             return None
         return {
             "target_turn_id": turn_id, "target_tool_call_id": part["tool_call_id"], "tool": part["tool_name"],
-            "replacement": replacement, "rule_version": rule.version, "characters_before": before, "characters_after": after,
+            "replaced_with": marker, "rule_version": rule.version, "characters_before": before, "characters_after": after,
         }  # fmt: skip
