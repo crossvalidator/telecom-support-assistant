@@ -148,14 +148,16 @@ async def cancel_requested_among(turn_ids: list[str]) -> list[str]:
     return [str(row["turn_id"]) for row in rows]
 
 
-async def history(conversation_id: str) -> list[Any]:
-    """Every message the model has seen in this conversation, oldest first, as saved JSON."""
-    rows = await db.query(
-        "SELECT m.messages FROM support.messages m JOIN support.turns t USING (turn_id) "
+async def history(conversation_id: str) -> list[dict[str, Any]]:
+    """Every message saved in this conversation, as ``[{"turn_id", "messages"}]``: oldest turn first, messages as saved JSON.
+
+    This is the whole conversation. What a model is sent of it may be shorter: see ``context/elision.py``.
+    """
+    return await db.query(
+        "SELECT m.turn_id::text, m.messages FROM support.messages m JOIN support.turns t USING (turn_id) "
         "WHERE m.conversation_id = %s ORDER BY t.created_at, t.turn_id",
         (conversation_id,),
     )
-    return [message for row in rows for message in row["messages"]]
 
 
 async def finish_turn(

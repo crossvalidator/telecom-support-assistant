@@ -60,6 +60,11 @@ class Limits:
     trigger_tokens: int  # a decision is taken when the conversation has reached this
     min_freed_tokens: int  # and replaces results only if that frees at least this
 
+    @classmethod
+    def for_model(cls, by_model: dict[str, dict[str, int]], model: str) -> "Limits":
+        """The limits of ``model`` in a map from model name to limits, or those under ``"default"``."""
+        return cls(**by_model.get(model, by_model["default"]))
+
 
 def call_again(tool: str, result: Any) -> dict[str, Any]:
     """A marker for any tool whose result can simply be fetched again."""

@@ -80,6 +80,22 @@ class Settings:
     db_pool_timeout_seconds: float = 30.0
     # After losing the channel that carries stop signals, how long a worker waits before joining it again.
     signals_rejoin_seconds: float = 1.0
+    # Elision: in a long conversation, old tool results are sent to the model as short markers. See context/elision.py.
+    # The two limits depend on the model, so they are a map from the model's name (as in MODEL_AGENT) to its numbers,
+    # written as JSON. A model with no entry uses "default". trigger_tokens: a decision is taken once the conversation
+    # has reached this size; 90,000 is just under where Claude Haiku 5.5's price per token rises. min_freed_tokens:
+    # results are replaced only if that frees at least this, because replacing makes the provider rebuild its cache.
+    elision_limits: str = '{"default": {"trigger_tokens": 90000, "min_freed_tokens": 20000}}'
+    # Which tools' results may be replaced: "all" for every tool with a rule, or names separated by commas. Empty: none.
+    elision_tools: str = "all"
+    # The most recent results that could be replaced, and are kept.
+    elision_keep_recent_results: int = 3
+    # A result shorter than this is left alone. A marker is about 125 characters, so replacing at least halves a result.
+    elision_min_result_characters: int = 250
+    # For estimating what replacing would free: a provider counts tokens for a whole call, not for one result.
+    # Measured on recorded conversations with Claude Haiku 5.5, whose tool results are dense with IDs and numbers.
+    elision_characters_per_token: float = 2.1
+
     # Times a reply may be sent back to the model because its references did not check out.
     reply_max_retries: int = 2
     # Failed identification attempts allowed in one conversation.

@@ -22,6 +22,14 @@ Words that make it misbehave, for failure tests:
     badcite    its first reply cites a section no search returned
     nocite     its reply after a search cites nothing
     narrate    it writes a sentence and calls a tool in the same answer, as real models often do
+
+And two that make it report what it was sent, for tests of a shortened conversation:
+
+    recount    it says how many tool results it was sent whole and how many as markers
+    recall S12 it cites that section without searching again, as a model does from an earlier result
+
+It reports the size of what it was sent, in tokens, as a provider does: the
+length of the messages' content divided by ``ELISION_CHARACTERS_PER_TOKEN``.
 """
 
 from __future__ import annotations
@@ -29,10 +37,12 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
 from dbos import DBOS
 from pydantic_ai.messages import ModelMessage
+from pydantic_ai.models import StreamedResponse
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from ..config import SCRIPTED_MODEL, settings
@@ -162,6 +172,14 @@ async def agent(messages: list[ModelMessage], info: AgentInfo) -> Out:
         if "narrate" in lowered:
             yield "Checking the plans. "
         yield call("get_plans")
+        return
+    if "recount" in lowered:
+        results = [part.content for message in messages for part in message.parts if part.part_kind == "tool-return"]
+        markers = sum(1 for content in results if isinstance(content, dict) and content.get("elided") is True)
+        yield f"Tool results I was sent whole: {len(results) - markers}. Sent as markers: {markers}."
+        return
+    if recalled := re.search(r"\brecall (S\d+)\b", text):
+        yield f"As the manual said earlier [{recalled.group(1)}]."
         return
 
     # Code tells the agent a payment has ended. The outcome itself is read from the database, not from the notice.
@@ -339,5 +357,21 @@ def payment_outcome(found: dict[str, Any]) -> list[str]:
     return [f"The payment request for bill {bill} is {status.replace('_', ' ')}."]
 
 
+def size(messages: list[ModelMessage]) -> int:
+    """What a provider would report as the input of a model call with these messages, in tokens."""
+    contents = [getattr(part, "content", None) or getattr(part, "args", None) for message in messages for part in message.parts]
+    return int(sum(len(json.dumps(content, default=str)) for content in contents if content) / settings.elision_characters_per_token)
+
+
+class Scripted(FunctionModel):
+    """The scripted model, reporting how much it was sent. The library's own estimate leaves tool results out."""
+
+    @asynccontextmanager
+    async def request_stream(self, messages: Any, model_settings: Any, model_request_parameters: Any, run_context: Any = None) -> AsyncIterator[StreamedResponse]:
+        async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
+            stream._usage.input_tokens = size(messages)  # the one place this file leans on the library's internals
+            yield stream
+
+
 def build() -> FunctionModel:
-    return FunctionModel(stream_function=agent, model_name=SCRIPTED_MODEL)
+    return Scripted(stream_function=agent, model_name=SCRIPTED_MODEL)

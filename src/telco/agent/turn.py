@@ -39,6 +39,7 @@ its outcome is only ever *read* from the database.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -74,8 +75,11 @@ from pydantic_ai.usage import RunUsage, UsageLimits
 
 from .. import conversations, events, signals
 from ..config import SCRIPTED_MODEL, settings
+from ..context import replacements
+from ..context.elision import Elision, Limits, tokens
 from ..observability import logs
 from . import citations, fake_model, instructions, statements
+from .elision_rules import RULES
 from .tools import Deps, tools, transfer_to_human_agents
 
 log = logging.getLogger("telco.agent")
@@ -105,11 +109,50 @@ WHY_NO_REPLY = {
 
 @DBOS.step(name="begin_turn")
 async def begin_turn(job: dict[str, Any]) -> dict[str, Any]:
+    """Mark the turn as running and load what the model is to be sent.
+
+    The result holds the whole saved conversation and the replacements in
+    force, not the shortened conversation itself. A re-run of the workflow
+    reads this result back, so it builds the same messages for the model as
+    the first run did, whatever has been saved since.
+    """
     if await conversations.begin_turn(job["turn_id"], model_name()) is None:
         return {"outcome": "not_runnable"}
     history = await conversations.history(job["conversation_id"])
+    replaced = await shorten(job["conversation_id"], job["turn_id"], history)
     await events.from_step(job["conversation_id"], "turn_start", {"turn_id": job["turn_id"], "origin": job["origin"], "text": job["text"]})
-    return {"outcome": "started", "history": history}
+    return {"outcome": "started", "history": history, "replacements": replaced}
+
+
+async def shorten(conversation_id: str, turn_id: str, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The replacements in force for this turn, after deciding whether the conversation needs more of them.
+
+    Once the conversation has reached its size limit, a decision is taken and
+    saved, with any results it replaces. Under the limit nothing is written.
+
+    Shortening is never a reason for a turn to fail. If deciding or saving
+    raises, the turn goes on with the replacements already on record, and the
+    next turn decides again.
+    """
+    saved = await replacements.of(conversation_id)
+    try:
+        decision = elision.plan(history, saved, tokens(history))
+        if decision is None:
+            return saved
+        recorded = await replacements.record(conversation_id=conversation_id, turn_id=turn_id, decision=decision, settings=elision.settings())
+    except Exception as error:
+        log.error("shortening the conversation failed; the turn goes on", extra={"error": f"{type(error).__name__}: {error}"}, exc_info=True)
+        return saved
+    if recorded:
+        log.info(
+            "context decision",
+            extra={
+                "outcome": decision["outcome"], "tokens_at_trigger": decision["tokens_at_trigger"],
+                "results_replaced": len(decision["replacements"]), "tokens_freed": decision["tokens_freed"],
+            },
+        )  # fmt: skip
+    # Read back, not taken from the decision: if this step is running a second time, what counts is what the first run saved.
+    return await replacements.of(conversation_id)
 
 
 @DBOS.step(name="progress")
@@ -172,6 +215,9 @@ class Running:
 
     stop: asyncio.Event = field(default_factory=asyncio.Event)  # set when the customer asks the turn to stop
     ends_at: float | None = None  # when the turn's time is up, in seconds since 1970; set before its first model call
+    # Every section a search returned in earlier turns, by marker, from the whole saved conversation. The model may
+    # have been sent some of those results as markers without their text; a reference to them is still checked and linked.
+    sections: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 # The turns this process is running. Private to the process: the request to stop and the turn's start are
@@ -377,7 +423,7 @@ async def stream_events(ctx: RunContext[Deps], stream: AsyncIterable[AgentStream
     to the model because its references did not check out.
     """
     conversation_id = ctx.deps.conversation_id
-    links = citations.LinkStream(citations.sections_in(ctx.messages))
+    links = citations.LinkStream(_sections(ctx))
     n = 0
 
     async def say(type: str, data: dict[str, Any]) -> None:
@@ -417,6 +463,28 @@ def build_model() -> Interruptible:
 
 def model_name() -> str:
     return SCRIPTED_MODEL if settings.model_agent == "fake" else settings.model_agent
+
+
+def build_elision() -> Elision:
+    """This agent's elision, from its table of rules and the settings. See ``context/elision.py``."""
+    switched_on = settings.elision_tools.strip()
+    return Elision(
+        RULES,
+        limits=Limits.for_model(json.loads(settings.elision_limits), model_name()),
+        characters_per_token=settings.elision_characters_per_token,
+        keep_recent_results=settings.elision_keep_recent_results,
+        min_result_characters=settings.elision_min_result_characters,
+        tools=None if switched_on == "all" else frozenset(name.strip() for name in switched_on.split(",") if name.strip()),
+    )
+
+
+elision = build_elision()
+
+
+def _sections(ctx: RunContext[Deps]) -> dict[str, dict[str, Any]]:
+    """Every section a search has returned in this conversation: in earlier turns, as saved, and in this turn so far."""
+    running = _running.get(ctx.deps.turn_id)
+    return {**(running.sections if running is not None else {}), **citations.sections_in(ctx.messages)}
 
 
 try:
@@ -462,7 +530,7 @@ async def check_references(ctx: RunContext[Deps], reply: str) -> str:
     """A reply may only cite sections a search returned. Otherwise it goes back to the model."""
     if ctx.tool_name:  # the transfer message, written by code
         return reply
-    wrong = citations.problem(reply, citations.sections_in(ctx.messages))
+    wrong = citations.problem(reply, _sections(ctx))
     if wrong:
         log.warning("reply sent back to the model", extra={"why": wrong[:80]})
         raise ModelRetry(wrong)
@@ -488,7 +556,14 @@ async def agent_turn(job: dict[str, Any]) -> dict[str, Any]:
 
 async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
     deps = Deps(conversation_id=job["conversation_id"], turn_id=job["turn_id"])
-    history = ModelMessagesTypeAdapter.validate_python(started["history"])
+    turns, replaced = _loaded(started)
+    # What the model is sent: the saved conversation, with each replaced tool result as its marker.
+    history = ModelMessagesTypeAdapter.validate_python(Elision.view(turns, replaced))
+    # References are checked and linked against the whole saved conversation, not against what the model is sent.
+    whole = ModelMessagesTypeAdapter.validate_python([message for turn in turns for message in turn["messages"]]) if replaced else history
+    earlier = citations.sections_in(whole)
+    if (running := _running.get(job["turn_id"])) is not None:
+        running.sections = earlier
     usage = RunUsage()
     ended: dict[str, Any] = {"status": "completed", "reason": None, "reply": None, "references": []}
     closing: str | None = None  # a message written by code that ends the reply: the transfer message
@@ -519,13 +594,26 @@ async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
 
     start = _own(seen, history)
     new = _kept(job, seen[start:], ended["status"])
-    ended["reply"], ended["references"] = _shown(seen, start, closing)
+    ended["reply"], ended["references"] = _shown(seen, start, closing, earlier)
     ended["usage"] = {
         "model_calls": usage.requests, "tool_calls": usage.tool_calls, "input_tokens": usage.input_tokens,
         "output_tokens": usage.output_tokens, "cache_read_tokens": usage.cache_read_tokens,
         "cache_write_tokens": usage.cache_write_tokens,
     }  # fmt: skip
     return await finish_turn(job, ended, ModelMessagesTypeAdapter.dump_python(new, mode="json"))
+
+
+def _loaded(started: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The saved conversation, by turn, and the replacements in force, from the result of ``begin_turn``.
+
+    A turn that began on the version before this one has a result of the
+    older shape: the messages in one list and no replacements. It is read as
+    one turn with nothing replaced, so a deploy does not strand it.
+    """
+    turns = started["history"]
+    if turns and "messages" not in turns[0]:
+        turns = [{"turn_id": "", "messages": turns}]
+    return turns, started.get("replacements", [])
 
 
 def _own(seen: list[ModelMessage], history: list[ModelMessage]) -> int:
@@ -541,7 +629,9 @@ def _own(seen: list[ModelMessage], history: list[ModelMessage]) -> int:
     return next((at for at, message in enumerate(seen) if message.run_id is not None and message.run_id not in earlier), len(seen))
 
 
-def _shown(messages: list[ModelMessage], start: int, closing: str | None) -> tuple[str | None, list[dict[str, Any]]]:
+def _shown(
+    messages: list[ModelMessage], start: int, closing: str | None, earlier: dict[str, dict[str, Any]]
+) -> tuple[str | None, list[dict[str, Any]]]:
     """The turn's reply as the customer was shown it, and the sections it cites.
 
     The turn's messages begin at ``start``. The reply is every piece of text
@@ -553,8 +643,10 @@ def _shown(messages: list[ModelMessage], start: int, closing: str | None) -> tup
     A reply that was sent back to the model is left out, because the customer
     was told to disregard it. Each piece gets the links the live stream gave
     it: those of the sections a search had returned before it was written.
+    ``earlier`` holds the sections of earlier turns, from the saved
+    conversation: ``messages`` may hold some of those results as markers.
     """
-    sections: dict[str, dict[str, Any]] = {}
+    sections: dict[str, dict[str, Any]] = dict(earlier)
     pieces: list[str] = []
     cited: dict[str, dict[str, Any]] = {}
     for at, message in enumerate(messages):
