@@ -2,7 +2,7 @@
 
 from telco.agent import elision_rules
 from telco.agent.tools import tools, transfer_to_human_agents
-from telco.context.elision import characters
+from telco.context.elision import Elision, Limits, characters
 
 SEARCH = {
     "outcome": "found",
@@ -33,9 +33,17 @@ def test_a_search_keeps_its_markers_and_headings_and_loses_its_text():
     assert characters(marker) < characters(SEARCH) / 3
 
 
-def test_a_search_that_found_nothing_gets_the_plain_marker():
-    marker = elision_rules.RULES["search_manual"].marker("search_manual", {"outcome": "nothing_found", "results": []})
-    assert "sections" not in marker and "search_manual again" in marker["message"]
+def test_a_search_that_found_nothing_is_left_as_it_is():
+    nothing = {"outcome": "nothing_found", "results": []}
+    assert elision_rules.RULES["search_manual"].marker("search_manual", nothing) == nothing
+    # The service replaces a result only with something shorter, so this one stays, however the limits are set.
+    service = Elision(
+        elision_rules.RULES, limits=Limits(trigger_tokens=1, min_freed_tokens=0), characters_per_token=2.1,
+        keep_recent_results=0, min_result_characters=0,
+    )  # fmt: skip
+    result = {"part_kind": "tool-return", "tool_name": "search_manual", "tool_call_id": "c1", "content": nothing}
+    decided = service.plan([{"turn_id": "t1", "messages": [{"kind": "request", "parts": [result]}]}], [], 10)
+    assert decided["outcome"] == "nothing_to_remove"
 
 
 def test_an_account_read_says_it_may_be_out_of_date():

@@ -18,9 +18,12 @@ def headings_only(tool: str, result: Any) -> dict[str, Any]:
     The model can still see what was found and can still cite a section by
     its marker. The sections are under ``sections``, not ``results``, so no
     code takes a marker for a search result.
+
+    A search with no sections is returned as it is, so it is not replaced:
+    "nothing was found" is the useful fact, and it is already short.
     """
     if not isinstance(result, dict) or not result.get("results"):
-        return call_again(tool, result)
+        return result
     return {
         "elided": True,
         "sections": [{"ref": section["ref"], "heading": " > ".join(section["heading_path"])} for section in result["results"]],
