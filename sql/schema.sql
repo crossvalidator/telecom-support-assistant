@@ -179,6 +179,50 @@ CREATE TABLE IF NOT EXISTS support.handoffs (
 );
 CREATE INDEX IF NOT EXISTS turns_by_conversation ON support.turns (conversation_id, created_at);
 
+-- A long conversation is not sent to the model whole: old tool results are sent as short markers. The saved
+-- messages are never changed. These two tables record what is sent differently, and both are only added to.
+--
+-- One row each time the start of a turn found the conversation over its size limit, whatever was decided.
+CREATE TABLE IF NOT EXISTS support.context_decisions (
+    -- Derived from the turn's ID, so a step that runs twice writes one row.
+    decision_id       uuid PRIMARY KEY,
+    conversation_id   uuid NOT NULL REFERENCES support.conversations,
+    -- 1 for the conversation's first decision, 2 for its second, and so on.
+    number            integer NOT NULL CHECK (number > 0),
+    -- The turn whose start made the decision. The model saw its effect from this turn on.
+    turn_id           uuid NOT NULL UNIQUE REFERENCES support.turns,
+    -- The provider's count of the conversation's size, in tokens.
+    tokens_at_trigger integer NOT NULL,
+    outcome           text NOT NULL CHECK (outcome IN ('elided', 'not_worthwhile', 'nothing_to_remove')),
+    -- An estimate. 0 when nothing was replaced.
+    tokens_freed      integer NOT NULL,
+    -- The limits and settings the decision was taken with.
+    settings          jsonb NOT NULL,
+    created_at        timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (conversation_id, number)
+);
+
+-- One row per tool result that is sent as a marker.
+CREATE TABLE IF NOT EXISTS support.context_replacements (
+    -- Derived from the decision and the target.
+    replacement_id      uuid PRIMARY KEY,
+    decision_id         uuid NOT NULL REFERENCES support.context_decisions,
+    conversation_id     uuid NOT NULL REFERENCES support.conversations,
+    -- 'elision': a tool result sent as a marker. It is the only kind so far.
+    kind                text NOT NULL,
+    -- The result that is replaced: a tool call ID is only known to be unique within its turn.
+    target_turn_id      uuid NOT NULL REFERENCES support.turns,
+    target_tool_call_id text NOT NULL,
+    tool                text NOT NULL,
+    -- The exact marker the model is given. Saved, so a later change to a tool's rule does not change it.
+    replaced_with       jsonb NOT NULL,
+    rule_version        integer NOT NULL,
+    characters_before   integer NOT NULL,
+    characters_after    integer NOT NULL,
+    -- A result is replaced once.
+    UNIQUE (conversation_id, target_turn_id, target_tool_call_id)
+);
+
 CREATE TABLE IF NOT EXISTS support.documents (
     document_id  text PRIMARY KEY,
     title        text NOT NULL,

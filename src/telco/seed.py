@@ -82,7 +82,7 @@ async def seed(*, reset: bool = False) -> dict[str, int]:
         if reset:
             await conn.execute(
                 "TRUNCATE support.payment_request_events, support.payment_requests, support.handoffs, "
-                "support.messages, support.turns, support.conversations"
+                "support.context_replacements, support.context_decisions, support.messages, support.turns, support.conversations"
             )
             await conn.execute("TRUNCATE " + ", ".join(f"telecom.{table}" for table in TABLES) + " CASCADE")
         for table, columns in TABLES.items():
