@@ -1,4 +1,4 @@
-.PHONY: up down test reset ingest search chat demo eval eval-report eval-retrieval eval-retrieval-assistant eval-judge eval-accept show fault psql logs kill-worker start-worker
+.PHONY: up down test reset ingest search chat demo eval eval-elision eval-report eval-retrieval eval-retrieval-assistant eval-judge eval-accept show fault psql logs kill-worker start-worker
 
 up:        ## build the image and start everything: Postgres, Redis, the mock payment provider, the worker, the API
 	@docker compose up -d --build --wait postgres redis provider worker api || { \
@@ -29,6 +29,15 @@ demo:      ## play a scenario without typing: make demo j=payment ; the names ar
 
 eval:      ## play every scenario against the running system and check it: make eval n=10 ; one scenario: make eval s=payment ; continue a run: make eval run=<id>. Resets the data, as make reset does
 	@EVAL_COMMIT=$$(git describe --always --dirty 2>/dev/null) docker compose --profile eval run --rm --no-deps eval python -m telco.evals.run $(if $(n),--repeats $(n)) $(if $(s),--scenario $(s)) $(if $(run),--run $(run))
+
+# The size limits `make eval-elision` gives the worker. On Claude Haiku 5.5 the instructions and tools alone are about
+# 3,800 tokens, so a conversation is shortened from about its third message.
+ELISION_EVAL_LIMITS ?= {"default": {"trigger_tokens": 7000, "min_freed_tokens": 500}}
+
+eval-elision: ## play the two long scenarios with the conversation shortened after a few messages: restarts the worker with low size limits, and with the usual ones when done. make eval-elision n=10 ; continue a run: run=<id>. Resets the data, and costs money with a real model set
+	@ELISION_LIMITS='$(ELISION_EVAL_LIMITS)' ELISION_KEEP_RECENT_RESULTS=1 docker compose up -d --wait worker api
+	@EVAL_COMMIT=$$(git describe --always --dirty 2>/dev/null) docker compose --profile eval run --rm --no-deps eval python -m telco.evals.run --shortened $(if $(n),--repeats $(n)) $(if $(run),--run $(run)); status=$$?; \
+	  env -u ELISION_LIMITS -u ELISION_KEEP_RECENT_RESULTS docker compose up -d --wait worker api; exit $$status
 
 eval-report: ## show a run again, or beside an earlier one: make eval-report run=<id> than=<earlier id>
 	@docker compose --profile eval run --rm --no-deps eval python -m telco.evals.run report $(run) $(than)

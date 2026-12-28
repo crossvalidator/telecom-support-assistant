@@ -85,6 +85,23 @@ async def of(conversation_id: str, *, as_of_turn: str | None = None) -> list[dic
     return await db.query(sql + " ORDER BY d.number, r.replacement_id", params)
 
 
+async def view(conversation_id: str) -> list[dict[str, Any]]:
+    """A conversation's decisions with the results each replaced, oldest first, as plain data for a reader outside this process."""
+    replaced = await of(conversation_id)
+    return [
+        {
+            "number": decision["number"], "turn_id": decision["turn_id"], "outcome": decision["outcome"],
+            "tokens_at_trigger": decision["tokens_at_trigger"], "tokens_freed": decision["tokens_freed"],
+            "settings": decision["settings"], "at": decision["created_at"].isoformat(),
+            "replacements": [
+                {key: row[key] for key in ("tool", "target_turn_id", "target_tool_call_id", "replaced_with", "characters_before", "characters_after")}
+                for row in replaced if row["decision_number"] == decision["number"]
+            ],
+        }
+        for decision in await decisions(conversation_id)
+    ]  # fmt: skip
+
+
 async def decisions(conversation_id: str) -> list[dict[str, Any]]:
     """Every decision taken in a conversation, oldest first, including those that replaced nothing."""
     return await db.query(

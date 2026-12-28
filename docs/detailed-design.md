@@ -166,6 +166,131 @@ note saying why there was no reply. The next message carries on from there.
 What an interrupt does not undo: a tool that already ran. A payment request
 that was opened stays open, and the customer answers or ignores it as usual.
 
+## Long conversations
+
+Every turn sends the model the conversation so far. In a long one most of
+that is old tool results: measured on recorded conversations with Claude
+Haiku 5.5, about four fifths of the tokens. A search of the manual returns
+about 4,000 characters and a read of the customer's lines 2,300 to 3,700, and
+each would otherwise stay in the conversation for good.
+
+**Elision** replaces old tool results, in what the model is sent, with a
+short marker. The saved conversation is never changed. The tool call and its
+arguments stay, so the model still sees that it looked something up.
+
+It is written here, not taken from one provider's API, because the assistant
+runs on any model. The choices follow Anthropic's own context editing: a
+trigger near a real limit, the most recent results kept, and nothing replaced
+unless that frees enough to be worth the provider rebuilding its cache.
+
+### When results are replaced
+
+- **Once, at the start of a turn,** inside the `begin_turn` step, before the
+  first model call.
+- **The measure is the provider's own count:** the input and output tokens of
+  the conversation's last model call, read from the saved messages. The input
+  count includes tokens read from the provider's cache.
+- **A decision is taken once the conversation reaches 90,000 tokens.** That
+  is just under the point where Claude Haiku 5.5's price per token rises.
+- **Results are replaced only if that frees at least 20,000 tokens.**
+- **The two limits are a map from model name to numbers** (`ELISION_LIMITS`),
+  with a default entry that every model uses for now.
+- **A decision to replace removes everything it may.** There is no target
+  size, because none can be promised: what is left is the customer's
+  messages, the replies and the results that are kept.
+
+### What is replaced
+
+- **Only tool results, and only of tools that have a rule.** The rules are one
+  table (`agent/elision_rules.py`) that lists every tool with a rule or with
+  "never". A test fails if a tool the agent has is missing from it.
+
+  | Tool | Rule |
+  |---|---|
+  | `search_manual` | Each section's marker and heading are kept; the text goes. "Call search_manual again if you need it." A search that found nothing is left as it is |
+  | `get_customer`, `get_lines`, `get_bills`, `get_plans` | "Removed to save space and may be out of date. Call the tool again if you need it." |
+  | `identify_customer`, `get_payment_request`, `send_payment_request`, `transfer_to_human_agents` | Never |
+
+- **Kept whole:** the three most recent results that could be replaced
+  (`ELISION_KEEP_RECENT_RESULTS`), any result under 250 characters, and
+  everything the current turn fetches.
+- **A result is replaced once.** Its marker never changes afterwards, so the
+  provider's cache holds from one decision to the next.
+- **The assistant's instructions do not change.** The marker carries the
+  explanation.
+
+### The record
+
+Two tables, both only ever added to.
+
+- **`support.context_decisions`:** one row each time the start of a turn found
+  the conversation over its limit, whatever was decided: the turn, the token
+  count, the outcome (`elided`, `not_worthwhile`, `nothing_to_remove`), an
+  estimate of the tokens freed, and the settings in force.
+- **`support.context_replacements`:** one row per replaced result: which
+  result (its turn and tool call ID), the exact marker, the version of the
+  rule that wrote it, and its length before and after.
+
+The marker is saved, not rebuilt from the rule, so changing a rule later does
+not change what an old conversation shows. One function
+(`Elision.view`) builds what the model is sent from the saved messages and
+these rows. What the model was sent at an earlier turn is the messages before
+that turn with the replacements decided up to it.
+
+`GET /conversations/{id}` lists a conversation's decisions and replacements,
+and `make show what=conversation` prints them.
+
+### References
+
+A reply may cite a section only if a search returned it, and the link is
+built from that section's heading and address. That check reads the whole
+saved conversation, not what the model was sent. So a section whose text was
+removed can still be cited, and the reference shown to the customer still
+carries its text. A section's marker, such as `S12`, is its fixed place in
+the manual, so it means the same in every turn.
+
+### What happens when things fail
+
+| What fails | What happens |
+|---|---|
+| Deciding or saving raises an error | Logged. The turn runs with the replacements already on record. The next turn decides again |
+| The worker dies while a decision is being saved | The decision and its replacements are one transaction: all of it is saved or none |
+| The step runs twice | A turn has one decision, with an ID derived from the turn's. The second run saves nothing and reads back what the first saved |
+| The workflow is re-run after a crash | It reads the step's saved result: the whole conversation and the replacements in force, and builds the same messages |
+| A turn was in progress during the deploy that added this | Its saved step result has the older shape and is read as a conversation with nothing replaced |
+| The conversation stays over the limit | The decision is recorded and the conversation carries on. Summarising older turns, which is not built, is what would act on it |
+
+### What the estimate is for
+
+A provider counts tokens for a whole call, not for one result, so what a
+decision would free is estimated from the results' length. Fitted to 488
+recorded turns on Claude Haiku 5.5, a tool result is about 2.1 characters per
+token and ordinary text about 3.1: tool results are dense with addresses, IDs
+and numbers. The figure is one setting for every model. It is used only for
+the "at least 20,000" test; the trigger uses the provider's count. An exact
+count was not used because it needs a different tokenizer for each provider.
+
+### How far it has been checked
+
+- **On the scripted model,** through a real worker with low limits: old
+  results reach the model as markers and are saved whole, a section whose
+  text was removed is still cited and linked, and later decisions add rows
+  without touching earlier ones.
+- **On Claude Haiku 5.5,** the two long scenarios with low limits, five
+  times each (`make eval-elision n=5`). All ten passed their checks. When it
+  needed account data that had been replaced it called the tool again, every
+  time, and it never mentioned a marker to the customer. The judge found 43
+  of the 45 rules kept. The two broken ones are slips the same model makes
+  with nothing replaced: it read "8.7 GB used" from a fresh result as 8.7 GB
+  left, and it told a customer to turn a VPN off when the manual only lists
+  a VPN as a cause.
+- **That run kept only one recent result,** to provoke the hard case. So
+  what it says about cost is an upper bound: every replaced read of the
+  customer's lines was fetched again.
+- **Not checked:** a conversation that is really 90,000 tokens long. The
+  logic does not depend on the size of the limit, but how a model copes with
+  a conversation of that length is not measured.
+
 ## Retrieval
 
 **Ingestion** is a command run once at start, safe to run again. It reads the
@@ -569,6 +694,13 @@ from run output, which is not in git.
   search asked directly, which gives the same answer every time. It is five
   points for the search through the assistant, whose score moves with how
   the model words a search, and five for the judged rules.
+- **The long scenarios, shortened, have a bar of their own.**
+  `make eval-elision` restarts the worker with low size limits, so that a
+  conversation of ten messages has old tool results replaced, plays the two
+  long scenarios with one more check, that results were replaced, and
+  restores the worker. The report says how many results of each tool were
+  replaced and for how many the tool was called again afterwards, which is
+  the cost of having replaced them.
 - **The scenarios' bar comes from ten repeats.** One pass of the sixteen
   scenarios passed them all; ten passes showed one scenario failing in two
   of the ten, each time for a reply with no reference. The accepted score is
@@ -635,6 +767,8 @@ the worker and check what a restart does.
   real client.
 - A model that stops answering: the attempt is retried, the turn ends when
   its time is up, and a reply cut off by the time limit keeps what was shown.
+- A long conversation: old tool results reach the model as markers and are
+  saved whole, and a section whose text was removed is still cited.
 
 Sixteen scripted conversations (`make demo j=...`) play the same journeys and
 refusals by hand, on the scripted model or a real one. They are defined once,
@@ -651,8 +785,8 @@ in [bugfixes.md](bugfixes.md).
 
 Scored, repeated evals of retrieval and of the agent; a comparison of models
 by task success and cost per successful task; a comparison of the small and
-base embedding models; the four policy actions not offered; a cap and
-summarising of long conversation history; and a frontend. A request outside
+base embedding models; the four policy actions not offered; summarising the
+older turns of a long conversation; and a frontend. A request outside
 what the agent can do is transferred to a human. The list, with a line on
 each, is in [future-work.md](future-work.md).
 

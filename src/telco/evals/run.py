@@ -1,6 +1,6 @@
 """Run the eval, or report on a run.
 
-    python -m telco.evals.run [--repeats N] [--scenario NAME ...] [--run ID]
+    python -m telco.evals.run [--repeats N] [--scenario NAME ...] [--run ID] [--shortened]
     python -m telco.evals.run report RUN [EARLIER_RUN]
 
 A run plays every scenario ``N`` times against the running system, whatever
@@ -20,6 +20,11 @@ its file is not played again.
 
 The run ends by comparing itself with the accepted scores (``baseline.py``).
 It exits with an error if any scenario did not pass, or if it is below them.
+
+``--shortened`` is for a worker running with low size limits (`make
+eval-elision` starts one): it plays the long scenarios, which then have old
+tool results sent to the model as markers, and adds a check that this
+happened. Such a run has a baseline of its own.
 """
 
 from __future__ import annotations
@@ -40,8 +45,9 @@ import httpx
 
 from .. import db, seed
 from ..config import settings
-from ..scenarios import SCENARIOS, Scenario, play
+from ..scenarios import SCENARIOS, SHORTENED, Scenario, play
 from . import baseline
+from . import checks as c
 from .player import NotCompleted, Player
 
 VERSION = 1
@@ -79,8 +85,11 @@ async def reset() -> None:
         (await provider.post("/admin/reset")).raise_for_status()
 
 
-async def play_once(api: httpx.AsyncClient, run: str, name: str, scenario: Scenario, repeat: int) -> dict[str, Any]:
-    """Play one scenario and check it. Never raises: whatever went wrong is in the record."""
+async def play_once(api: httpx.AsyncClient, run: str, name: str, scenario: Scenario, repeat: int, shortened: bool = False) -> dict[str, Any]:
+    """Play one scenario and check it. Never raises: whatever went wrong is in the record.
+
+    ``shortened``: the worker is running with low size limits, and the scenario must have had tool results replaced.
+    """
     started, clock = datetime.now(timezone.utc), time.monotonic()
     player = Player(api, STEP_SECONDS)
     problem: str | None = None
@@ -101,7 +110,7 @@ async def play_once(api: httpx.AsyncClient, run: str, name: str, scenario: Scena
     checks: list[dict[str, Any]] = []
     turns: list[dict[str, Any]] = played.turns if played else []
     if played:
-        for check in scenario.checks:
+        for check in (*scenario.checks, *((c.results_replaced(),) if shortened else ())):
             found = check.run(played)
             checks.append({"name": check.name, "passed": found is None, "found": found})
     broken = [f"{turn['status']}: {turn['reason']}" for turn in turns if turn["reason"] in NOT_THE_MODEL]
@@ -122,6 +131,7 @@ async def play_once(api: httpx.AsyncClient, run: str, name: str, scenario: Scena
         "run": run,
         "scenario": name,
         "repeat": repeat,
+        "shortened": shortened,
         "commit": os.environ.get("EVAL_COMMIT") or None,
         "model": next((turn["model"] for turn in turns if turn["model"]), None),
         "started_at": started.isoformat(),
@@ -143,7 +153,33 @@ def _seconds(turn: dict[str, Any]) -> float:
     return round((datetime.fromisoformat(turn["finished_at"]) - datetime.fromisoformat(turn["created_at"])).total_seconds(), 3)
 
 
-async def run(run: str, names: list[str], repeats: int, api_url: str = settings.api_url) -> list[dict[str, Any]]:
+def shortening(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """What was sent to the model shortened in these records: the decisions by outcome, and per tool the results replaced.
+
+    ``called_again`` counts the replaced results whose tool was called again
+    in the turn of the decision or a later one. For an account read that is
+    the result being fetched a second time: the cost of having replaced it.
+    """
+    outcomes: dict[str, int] = {}
+    tools: dict[str, dict[str, int]] = {}
+    for record in records:
+        for conversation in record.get("conversations", []):
+            order = {turn["turn_id"]: at for at, turn in enumerate(conversation["turns"])}
+            calls = [
+                (order[event["data"]["turn_id"]], event["data"]["tool"])
+                for event in record.get("events", [])
+                if event["type"] == "tool_call" and event["data"].get("turn_id") in order
+            ]
+            for decision in conversation.get("context_decisions", []):
+                outcomes[decision["outcome"]] = outcomes.get(decision["outcome"], 0) + 1
+                for replaced in decision["replacements"]:
+                    tool = tools.setdefault(replaced["tool"], {"replaced": 0, "called_again": 0})
+                    tool["replaced"] += 1
+                    tool["called_again"] += any(at >= order[decision["turn_id"]] and name == replaced["tool"] for at, name in calls)
+    return {"decisions": outcomes, "tools": tools}
+
+
+async def run(run: str, names: list[str], repeats: int, api_url: str = settings.api_url, shortened: bool = False) -> list[dict[str, Any]]:
     file = path_of(run)
     file.parent.mkdir(parents=True, exist_ok=True)
     done = {(record["scenario"], record["repeat"]) for record in read(run)} if file.exists() else set()
@@ -165,7 +201,7 @@ async def run(run: str, names: list[str], repeats: int, api_url: str = settings.
 
         async def one(name: str, repeat: int) -> None:
             async with limit:
-                keep(await play_once(api, run, name, SCENARIOS[name], repeat))
+                keep(await play_once(api, run, name, SCENARIOS[name], repeat, shortened))
 
         try:
             for repeat in range(1, repeats + 1):
@@ -225,6 +261,12 @@ def report(records: list[dict[str, Any]], earlier: list[dict[str, Any]] | None =
     if usage:
         lines.append("Usage: " + ", ".join(f"{key.replace('_', ' ')} {value:,}" for key, value in usage.items()))
 
+    short = shortening(records)
+    if short["decisions"]:
+        lines += ["", "Sent to the model shortened: " + ", ".join(f"{count} decisions {outcome.replace('_', ' ')}" for outcome, count in short["decisions"].items())]
+        for tool, count in short["tools"].items():
+            lines.append(f"  {tool}: {count['replaced']} results replaced, its tool called again afterwards for {count['called_again']}")
+
     wrong = [row for row in records if row["outcome"] != "passed"]
     if wrong:
         lines += ["", "What did not pass:"]
@@ -236,7 +278,10 @@ def report(records: list[dict[str, Any]], earlier: list[dict[str, Any]] | None =
 
 
 def against_the_baseline(records: list[dict[str, Any]]) -> tuple[str, bool]:
-    return baseline.compare("scenarios", records, complete={record["scenario"] for record in records} == set(SCENARIOS))
+    played = {record["scenario"] for record in records}
+    if any(record.get("shortened") for record in records):
+        return baseline.compare("scenarios_shortened", records, complete=played == set(SHORTENED))
+    return baseline.compare("scenarios", records, complete=played == set(SCENARIOS))
 
 
 def main() -> int:
@@ -255,10 +300,12 @@ def main() -> int:
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--scenario", action="append", choices=sorted(SCENARIOS), help="only this scenario; may be given more than once")
     parser.add_argument("--run", help="continue this run instead of starting a new one")
+    parser.add_argument("--shortened", action="store_true", help="the worker runs with low size limits: play the long scenarios and check that tool results were replaced")
     args = parser.parse_args()
     run_id = args.run or new_run_id()
     print(f"run {run_id}: {path_of(run_id)}")
-    records = asyncio.run(run(run_id, args.scenario or list(SCENARIOS), args.repeats))
+    names = args.scenario or list(SHORTENED if args.shortened else SCENARIOS)
+    records = asyncio.run(run(run_id, names, args.repeats, shortened=args.shortened))
     print()
     print(report(records))
     print()

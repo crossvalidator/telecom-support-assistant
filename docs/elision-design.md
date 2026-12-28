@@ -1,6 +1,8 @@
 # Elision: design and implementation
 
-Status: proposed, not built.
+Status: built. This is the note the design was agreed on, before it was
+built. What was built, with the names and numbers as they are in the code, is
+in [detailed-design.md](detailed-design.md) under "Long conversations".
 
 ## What it is
 

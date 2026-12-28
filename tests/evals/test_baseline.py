@@ -105,3 +105,31 @@ def test_accepting_keeps_a_bar_set_by_hand_and_refuses_part_of_a_set(files):
     assert baseline.load()["scenarios"]["run"] == "later"
     with pytest.raises(SystemExit):
         baseline.accept("no-such-run")
+
+
+def test_a_run_played_shortened_has_a_baseline_of_its_own(files):
+    from telco.scenarios import SHORTENED
+
+    def rows(failed=(), names=SHORTENED):
+        return [{**row, "shortened": True} for row in scenario_rows(failed=failed, names=names)]
+
+    # Accepting a full run sets the bar for the scenarios only; accepting a shortened run sets its own and leaves that one alone.
+    keep(runs.path_of("full"), scenario_rows())
+    assert baseline.accept("full") == [f"the scenarios: scenarios that passed {len(SCENARIOS)} of {len(SCENARIOS)} (100%)"]
+    keep(runs.path_of("short"), rows())
+    assert baseline.accept("short") == ["the long scenarios, shortened: scenarios that passed 2 of 2 (100%)"]
+    held = baseline.load()
+    assert held["scenarios"]["run"] == "full" and held["scenarios_shortened"]["run"] == "short" and held["scenarios_shortened"]["passed"] == [2, 2]
+
+    # Each kind of run is compared with its own bar.
+    said, fine = runs.against_the_baseline(rows(failed=("long-support",)))
+    assert not fine and "the long scenarios, shortened" in said and "BELOW THE BASELINE." in said
+    said, fine = runs.against_the_baseline(rows())
+    assert fine and "At or above the baseline." in said
+    said, fine = runs.against_the_baseline(scenario_rows())
+    assert fine and "Against the baseline for the scenarios (run full" in said
+    # One of the two long scenarios is not the whole set.
+    said, fine = runs.against_the_baseline(rows(names=("long-support",)))
+    assert fine and "did not play the whole set" in said
+    keep(runs.path_of("half"), rows(names=("long-support",)))
+    assert baseline.accept("half") == ["the long scenarios, shortened: not accepted, the run did not play the whole set"]

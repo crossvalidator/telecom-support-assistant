@@ -474,6 +474,12 @@ async def show(api: httpx.AsyncClient, what: str, id: str) -> None:
             console.print(f"open payment request {request['request_id']}: {request['status']}, bill {request['bill_id']}")
         for handoff in view["handoffs"]:
             console.print(f"handoff {handoff['handoff_id'][:8]}: {escape(handoff['reason'])}")
+        for decision in view.get("context_decisions", []):
+            replaced = ", ".join(f"{one['tool']} ({one['characters_before']:,} to {one['characters_after']:,} characters)" for one in decision["replacements"])
+            console.print(
+                f"context decision {decision['number']} at turn {decision['turn_id'][:8]}: {decision['outcome'].replace('_', ' ')}, "
+                f"at {decision['tokens_at_trigger']:,} tokens" + (f"; sent as markers: {replaced}" if replaced else "")
+            )
     else:
         found = await api.get(f"/payment-requests/{id}")
         if found.status_code != 200:

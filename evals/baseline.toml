@@ -11,6 +11,14 @@ model = "anthropic:claude-haiku-5-5"
 allowed_drop = 0.07
 passed = [158, 160]
 
+[scenarios_shortened]  # the long scenarios, shortened
+run = "20261228-025919-293baf"
+commit = "9e40342-dirty"
+accepted = "2026-12-28"
+model = "anthropic:claude-haiku-5-5"
+allowed_drop = 0.0
+passed = [10, 10]
+
 [retrieval]  # the search, asked directly
 run = "20261226-174531-f08936"
 commit = "b789f4d-dirty"

@@ -121,7 +121,7 @@ docker compose --profile test run --rm tests pytest -q -k test_approving_twice_c
 make test
 ```
 
-187 tests, about five minutes, inside Docker. They start the provider, the
+229 tests, about five minutes, inside Docker. They start the provider, the
 worker and the API as real processes, so a test can kill the worker and check
 what a restart does.
 
@@ -132,6 +132,7 @@ what a restart does.
 | `tests/failure` | The worker killed mid-charge and mid-turn, interrupts, work sent while the worker is down |
 | `tests/api` | Posting a message twice, the event stream resuming, bad requests |
 | `tests/knowledge` | Splitting the support manual into sections, links, search |
+| `tests/context` | A long conversation: which tool results are replaced by markers, the record of it, and what the model is sent |
 | `tests/evals` | Every scenario passes its checks on the scripted model; a scenario that goes wrong is reported as failed or as not completed; the retrieval eval's questions name real sections |
 | `tests/provider`, `tests/seed`, `tests/unit` | The mock provider, the data import, small pieces |
 
@@ -169,6 +170,35 @@ make eval-report run=<id> than=<earlier id>    # two runs side by side
 
 The scenarios, their checks and the rules a judge is asked about are in
 `src/telco/scenarios.py`.
+
+### A long conversation, shortened
+
+In a long conversation, old tool results are sent to the model as short
+markers. That starts at 90,000 tokens, which no scenario reaches. To see it:
+
+```
+make eval-elision          # the two long scenarios, once each
+make eval-elision n=10     # ten times each
+```
+
+- **It restarts the worker with low size limits,** so a conversation is
+  shortened from about its third message, and restarts it with the usual
+  limits when done.
+- **It adds one check:** old tool results were replaced.
+- **The report ends with what was replaced:**
+
+```
+Sent to the model shortened: 5 decisions elided
+  search_manual: 7 results replaced, its tool called again afterwards for 6
+  get_lines: 2 results replaced, its tool called again afterwards for 2
+  get_bills: 3 results replaced, its tool called again afterwards for 1
+```
+
+That is the scripted model. "Called again" is the cost of replacing a
+result: the model fetched it a second time.
+
+The run has a good score of its own in `evals/baseline.toml`: ten of ten on
+Claude Haiku 5.5.
 
 ### The judge
 
@@ -234,7 +264,7 @@ make eval-accept run=<id>    # make this run's scores the bar
 ```
 
 `evals/baseline.toml` holds the scores of a run that was accepted, for each
-of the three evals. It is in git, so moving the bar is a commit. Every eval
+kind of eval. It is in git, so moving the bar is a commit. Every eval
 run ends by comparing itself with it, and exits with an error when it is
 below.
 

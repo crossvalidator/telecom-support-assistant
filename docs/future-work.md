@@ -22,8 +22,22 @@ What is not built. The limitations these come from are listed in
 
 ## Long conversations
 
-- **A cap on history, with a summary of older turns.** The summary must keep
-  who the customer is and any open payment request.
+- **A summary of older turns.** Old tool results are replaced by markers
+  today; the turns themselves are never cut. A conversation that stays over
+  its size limit after that carries on over it. A summary would be one more
+  kind of row in the same record, and must keep who the customer is and any
+  open payment request.
+- **The number of recent results kept, measured.** It is three, borrowed
+  from Anthropic's default. `make eval-elision` counts how often a replaced
+  result's tool is called again; running it with other values would say
+  what the number should be.
+- **Size limits for other models.** Every model uses 90,000 tokens, which is
+  right for Claude Haiku 5.5. The OpenAI models' price is reported to rise
+  above 272,000; an entry in the limits map can say so once that is
+  confirmed on OpenAI's own pricing page.
+- **A conversation that is really that long.** Elision has been run on a
+  real model only with low limits. How a model copes with 90,000 tokens of
+  conversation is not measured.
 - **The current time as a message, not in the instructions.** It is a fixed
   setting today. With a real clock it would change the instructions on every
   request and defeat prompt caching.

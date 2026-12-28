@@ -95,9 +95,10 @@ exist. Ctrl+C interrupts a reply and `/quit` leaves.
 Everything else:
 
 ```
-make test     # all 187 tests, about five minutes
+make test     # all 229 tests, about five minutes
 make eval     # play every scenario and check it; with a real model set, this costs money (see EXAMPLES.md)
 make eval-retrieval    # ask the search 116 written questions and report what it found; free
+make eval-elision      # play the two long scenarios with the conversation shortened after a few messages; costs money with a real model
 make eval-judge run=<id>     # have a judge model read a run's conversations against the rules; costs money
 make eval-accept run=<id>    # make a run's scores the bar later runs must meet (evals/baseline.toml)
 make reset    # put the data back to its starting state (run between payment demos)

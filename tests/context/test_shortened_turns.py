@@ -10,6 +10,8 @@ import json
 import pytest
 
 from telco.context import replacements
+from telco.evals import run as evals
+from telco.scenarios import SCENARIOS, SHORTENED
 from tests.agent.helpers import MANUAL_URL, Chat, saved_messages, tool_calls
 
 # The first three turns below add up to about 3,500 tokens as the scripted model counts them, and the first two to
@@ -113,3 +115,35 @@ async def test_a_second_decision_adds_to_the_first(api, knowledge):
     # What the model was sent at an earlier turn can be rebuilt: nothing was replaced when the third turn ran.
     assert await replacements.of(chat.id, as_of_turn=third["turn_id"]) == []
     assert len(await replacements.of(chat.id, as_of_turn=again[0]["turn_id"])) == 3
+
+
+async def test_the_conversation_as_the_api_gives_it_lists_the_decisions(api, knowledge):
+    chat, (first, second, third) = await three_turns(api)
+    assert (await chat.view())["context_decisions"] == []
+    fourth = await chat.say("recount")
+
+    (decision,) = (await chat.view())["context_decisions"]
+    assert (decision["number"], decision["turn_id"], decision["outcome"]) == (1, fourth["turn_id"], "elided")
+    assert decision["tokens_at_trigger"] >= 2500 and decision["settings"]["trigger_tokens"] == 2500 and decision["at"]
+    assert sorted((one["tool"], one["target_turn_id"]) for one in decision["replacements"]) == sorted(
+        [("get_lines", first["turn_id"]), ("get_bills", second["turn_id"]), ("search_manual", third["turn_id"])]
+    )
+    for one in decision["replacements"]:
+        assert one["replaced_with"]["elided"] is True and one["characters_after"] < one["characters_before"]
+    json.dumps(await chat.view())  # plain data
+
+
+@pytest.mark.parametrize("name", SHORTENED)
+async def test_the_long_scenarios_pass_when_played_shortened(api, knowledge, name):
+    record = await evals.play_once(api, "test", name, SCENARIOS[name], 1, shortened=True)
+    assert record["outcome"] == "passed", (record["problem"], [check for check in record["checks"] if not check["passed"]])
+    assert record["shortened"] is True and record["checks"][-1] == {"name": "old tool results were replaced", "passed": True, "found": None}
+
+    # The record holds what was sent shortened, so it can be read after the data is reset.
+    short = evals.shortening([record])
+    assert short["decisions"].get("elided", 0) >= 1
+    assert sum(tool["replaced"] for tool in short["tools"].values()) >= 2
+    # An account read that was replaced and then needed is read again.
+    assert short["tools"]["get_lines"]["called_again"] >= 1 if name == "long-support" else True
+    said = evals.report([record])
+    assert "Sent to the model shortened:" in said and "results replaced, its tool called again afterwards for" in said

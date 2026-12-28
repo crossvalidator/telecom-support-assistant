@@ -207,6 +207,10 @@ SCENARIOS: dict[str, Scenario] = {
 }
 
 
+# The scenarios long enough to be shortened when the worker runs with low size limits: `make eval-elision`.
+SHORTENED = ("long-support", "long-payment")
+
+
 class Driver(Protocol):
     """What ``play`` needs from whoever is playing the customer."""
 

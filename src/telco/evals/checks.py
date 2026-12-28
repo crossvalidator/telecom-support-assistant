@@ -38,6 +38,22 @@ class Check:
     run: Callable[[Played], str | None]
 
 
+def results_replaced() -> Check:
+    """Old tool results were sent to the model as markers at least once.
+
+    For a run played with low size limits, to see a conversation shortened.
+    If this fails, the worker was not running with them.
+    """
+
+    def run(played: Played) -> str | None:
+        decisions = [decision for conversation in played.conversations for decision in conversation.get("context_decisions", [])]
+        if any(decision["replacements"] for decision in decisions):
+            return None
+        return "no tool result was replaced: " + ("the conversation never reached the size limit" if not decisions else "nothing was worth replacing")
+
+    return Check("old tool results were replaced", run)
+
+
 def every_turn_completed() -> Check:
     def run(played: Played) -> str | None:
         other = [f"{turn['status']} ({turn['reason']})" for turn in played.turns if turn["status"] != "completed"]

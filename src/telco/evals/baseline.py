@@ -36,6 +36,8 @@ BASELINE = Path(os.environ.get("EVAL_BASELINE", "evals/baseline.toml"))
 # The kinds of eval, the title each is reported under, and the drop a new baseline of that kind allows.
 KINDS = {
     "scenarios": ("the scenarios", 0.0),
+    # The long scenarios, played against a worker with low size limits, so that old tool results reach the model as markers.
+    "scenarios_shortened": ("the long scenarios, shortened", 0.0),
     "retrieval": ("the search, asked directly", 0.0),
     "retrieval_assistant": ("the search, through the assistant", 0.05),
     "judged_scenarios": ("the scenarios' rules, judged", 0.05),
@@ -64,7 +66,7 @@ Score = tuple[int, int]
 
 def measures(kind: str, records: list[dict[str, Any]]) -> dict[str, Score]:
     """The scores of a run, each as (count, out of)."""
-    if kind == "scenarios":
+    if kind in ("scenarios", "scenarios_shortened"):
         completed = [row for row in records if row["outcome"] != "not_completed"]
         return {"passed": (sum(row["outcome"] == "passed" for row in completed), len(completed))}
     if kind in ("judged_scenarios", "judged_off_topic"):
@@ -150,7 +152,7 @@ def write(sections: dict[str, Any]) -> None:
 
 def accept(run: str) -> list[str]:
     """Make this run's scores the baseline, for each kind of eval the run holds. Returns what it did, a line each."""
-    from ..scenarios import SCENARIOS
+    from ..scenarios import SCENARIOS, SHORTENED
     from . import judge, retrieval
     from . import run as runs
     from .questions import NOT_COVERED, QUESTIONS
@@ -158,6 +160,7 @@ def accept(run: str) -> list[str]:
     everything = {question.text for question in QUESTIONS} | set(NOT_COVERED)
     held = {
         "scenarios": (runs.path_of(run), lambda rows: {row["scenario"] for row in rows} == set(SCENARIOS)),
+        "scenarios_shortened": (runs.path_of(run), lambda rows: {row["scenario"] for row in rows} == set(SHORTENED)),
         "retrieval": (retrieval.path_of(run), lambda rows: {row["question"] for row in rows} == everything),
         "retrieval_assistant": (retrieval.path_of(run, assistant=True), lambda rows: {row["question"] for row in rows} == everything),
     }
@@ -172,8 +175,13 @@ def accept(run: str) -> list[str]:
             rows = [row for row in judged if row["kind"] == ("scenario" if kind == "judged_scenarios" else "off_topic")]
             if not rows:
                 continue
+        elif kind in ("scenarios", "scenarios_shortened"):
+            rows = runs.read(run)
+            # A run is of one kind or the other: played with low size limits, or not.
+            if any(row.get("shortened") for row in rows) != (kind == "scenarios_shortened"):
+                continue
         else:
-            rows = runs.read(run) if kind == "scenarios" else retrieval.read(run, assistant=kind == "retrieval_assistant")
+            rows = retrieval.read(run, assistant=kind == "retrieval_assistant")
         if not whole(rows):
             said.append(f"{KINDS[kind][0]}: not accepted, the run did not play the whole set")
             continue

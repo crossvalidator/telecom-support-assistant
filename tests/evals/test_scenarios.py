@@ -36,6 +36,38 @@ async def test_a_reply_that_cites_nothing_fails_its_check(api, knowledge):
     assert [(check["name"], check["found"]) for check in record["checks"] if not check["passed"]] == [("cited the manual", "no reply gave a reference")]
 
 
+async def test_a_run_meant_to_be_shortened_fails_on_a_worker_with_the_usual_limits(api):
+    record = await evals.play_once(api, "test", "account", SCENARIOS["account"], 1, shortened=True)
+    assert record["outcome"] == "failed" and record["shortened"] is True
+    assert [(check["name"], check["found"]) for check in record["checks"] if not check["passed"]] == [
+        ("old tool results were replaced", "no tool result was replaced: the conversation never reached the size limit")
+    ]
+    # Nothing was sent shortened, so the report does not mention it.
+    assert evals.shortening([record]) == {"decisions": {}, "tools": {}} and "Sent to the model shortened" not in evals.report([record])
+
+
+def test_what_was_sent_shortened_is_counted_from_the_record():
+    turns = [{"turn_id": f"t{n}"} for n in range(1, 6)]
+    decisions = [
+        {"number": 1, "turn_id": "t3", "outcome": "elided", "replacements": [{"tool": "get_lines"}, {"tool": "search_manual"}]},
+        {"number": 2, "turn_id": "t4", "outcome": "not_worthwhile", "replacements": []},
+        {"number": 3, "turn_id": "t5", "outcome": "elided", "replacements": [{"tool": "get_bills"}]},
+    ]
+
+    def call(turn_id, tool):
+        return {"type": "tool_call", "data": {"turn_id": turn_id, "tool": tool}}
+
+    events = [call("t1", "get_lines"), call("t2", "search_manual"), call("t2", "get_bills"), call("t4", "get_lines"), {"type": "turn_end", "data": {}}]
+    record = {"conversations": [{"turns": turns, "context_decisions": decisions}], "events": events}
+    assert evals.shortening([record, record]) == {
+        "decisions": {"elided": 4, "not_worthwhile": 2},
+        # The lines were read again after they were replaced; the bills and the search were not.
+        "tools": {"get_lines": {"replaced": 2, "called_again": 2}, "search_manual": {"replaced": 2, "called_again": 0}, "get_bills": {"replaced": 2, "called_again": 0}},
+    }  # fmt: skip
+    # A record made before conversations listed their decisions is read as having none.
+    assert evals.shortening([{"conversations": [{"turns": turns}], "events": events}]) == {"decisions": {}, "tools": {}}
+
+
 async def test_an_expected_payment_request_that_was_never_made_fails(api):
     # The customer has no overdue bill, so no request is made and there is nothing to approve.
     scenario = Scenario(

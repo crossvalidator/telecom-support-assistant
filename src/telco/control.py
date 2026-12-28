@@ -14,6 +14,7 @@ from opentelemetry import context as otel_context
 
 from . import conversations, db, jobs, signals, telecom
 from .config import Settings
+from .context import replacements
 from .ids import child_id, new_id
 from .payments import states
 from .runtime import PAYMENTS_QUEUE, SERIALIZER, TURNS_QUEUE
@@ -48,7 +49,7 @@ class Control:
         return await self.conversation(conversation_id)
 
     async def conversation(self, conversation_id: str) -> dict[str, Any] | None:
-        """A conversation, its turns, and the payment request waiting on the customer, if any."""
+        """A conversation, its turns, the payment request waiting on the customer, if any, and what the model is sent shortened."""
         row = await conversations.get(conversation_id)
         if row is None:
             return None
@@ -63,6 +64,8 @@ class Control:
                 {"handoff_id": str(h["handoff_id"]), "reason": h["reason"], "at": h["created_at"].isoformat()}
                 for h in await conversations.handoffs(conversation_id)
             ],
+            # Each time the conversation was found over its size limit, and the tool results sent as markers since.
+            "context_decisions": await replacements.view(conversation_id),
         }
 
     async def turn(self, turn_id: str) -> dict[str, Any] | None:
