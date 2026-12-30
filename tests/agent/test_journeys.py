@@ -5,7 +5,7 @@ The model is the scripted one, so these check the code around the model, not a m
 
 import asyncio
 
-from tests.payments.helpers import bill_status, provider_state, workflow_row
+from tests.payments.helpers import bill_status, provider_state, workflow_ended, workflow_row
 
 from .helpers import MANUAL_URL, Chat, payment_requests, saved_messages, shown_text, tool_calls, types
 
@@ -70,7 +70,7 @@ async def test_overdue_bill_is_paid_after_the_customer_approves(api, knowledge, 
     assert (request["bill_id"], request["amount_cents"], request["status"]) == ("B1005", 42500, "awaiting_approval")
     # While the customer decides, nothing is running: the wait is rows.
     assert await bill_status() == "Awaiting Payment"
-    assert (await workflow_row(turn["turn_id"]))["status"] == "SUCCESS" and (await workflow_row(request["request_id"]))["status"] == "SUCCESS"
+    assert (await workflow_ended(turn["turn_id"]))["status"] == "SUCCESS" and (await workflow_row(request["request_id"]))["status"] == "SUCCESS"
     assert (await chat.view())["open_payment_request"]["request_id"] == request["request_id"]
     assert (await provider_state(provider))["charges"] == []
 

@@ -179,6 +179,19 @@ the 1,000,000 window. A turn that starts at or over it does not call the
 model. It records a handoff to a person and replies with the fixed transfer
 message. Every later turn of that conversation ends the same way.
 
+The turn ends as `stopped` with the reason `conversation_too_long`. The
+customer's message is saved with a note of what happened. No model answered,
+so nothing new is measured and the turn's end asks for no summary.
+
+One way out remains: a summary job that was already on its way. When it
+finishes, the next turn is the first on a new summary, no size check is made,
+and the conversation carries on.
+
+The limit is not checked on the first turn sent a new summary, as elision is
+not. A turn started by code, such as the one that reports a payment's
+outcome, is handed off in the same way; the payment's own event still reaches
+the customer.
+
 It is reached only if compaction keeps failing for a very long time.
 
 ### The record
@@ -390,7 +403,7 @@ code queues with is registered.
 | `agent/turn.py`, `_run` | Sends the summary message, then the kept turns. References are still checked against the whole saved conversation. |
 | `agent/turn.py`, new step `consider_compaction` | Runs after `finish_turn`. Applies the two rules and returns the job to queue, or why none is wanted. It uses the provider's count only if it comes from the turn that just ended: a turn that made no model call measured nothing. |
 | `agent/turn.py`, `ask_for_summary` | Calls that step, then queues the job from the workflow itself, not from a step. DBOS then saves the outcome of queueing, a refusal included, so a workflow that is run again does not queue a second time. A refusal is treated as nothing to do. All of it is inside a `try`. |
-| `agent/turn.py`, hard limit | `begin_turn` returns `too_long`; the workflow records the handoff with the existing step and ends the turn with the transfer message. |
+| `agent/turn.py`, hard limit | `begin_turn` returns `too_long`; the workflow records the handoff with the existing step and ends the turn with the transfer message. `cli.py` shows that message and a note instead of "please try again". |
 | `context/elision.py` | A new `measured()` returns the count and which turn it came from, so the caller can compare summaries. `tokens()` is the count alone, as before. |
 | `context/replacements.py` | Reads only rows of kind `elision`. Decisions are listed with their kind. One function writes a decision of either kind; it locks the conversation's row first, because a turn's start and a job's end can now save at the same moment and decisions are numbered in order. |
 | `agent/fake_model.py` | A scripted summariser that answers in the schema, and fails, breaks or is slow when the text holds a test word. `recount` also reports the summary it was sent and how many customer messages came after it. The scripted model reads who the customer is from a summary, as a real model would, and the scripted summariser carries that over from an earlier summary. |

@@ -93,7 +93,9 @@ async def test_a_long_conversation_is_sent_as_a_summary_and_its_recent_turns_and
     # What is saved is whole, and no summary is among the saved messages.
     saved = "".join([await saved_messages(turn["turn_id"]) for turn in (first, second, third, fourth)])
     assert "identify_customer" in saved and "B1001" in saved and "This is a summary of the earlier part" not in saved
-    (made,) = await replacements.decisions(chat.id)
+    # The fourth turn read the account again, which took the conversation over the limit again: its end asked for the
+    # next summary, which may or may not be finished by now. The first decision is the one looked at here.
+    made = (await replacements.decisions(chat.id))[0]
     assert (made["kind"], made["outcome"], made["turn_id"]) == ("compaction", "compacted", second["turn_id"])
     assert made["settings"]["trigger_tokens"] == 1500 and made["settings"]["keep_recent_turns"] == 1
 

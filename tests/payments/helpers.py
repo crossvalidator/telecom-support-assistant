@@ -72,6 +72,20 @@ async def workflow_row(workflow_id: str) -> dict[str, Any] | None:
     )
 
 
+async def workflow_ended(workflow_id: str, timeout: float = 10) -> dict[str, Any]:
+    """A workflow's row once it is no longer queued or running.
+
+    A turn's workflow outlives its turn by a moment: after the reply is saved
+    and the turn has ended, it checks whether to ask for a summary.
+    """
+    for _ in range(int(timeout / 0.05)):
+        row = await workflow_row(workflow_id)
+        if row is not None and row["status"] not in ("ENQUEUED", "PENDING"):
+            return row
+        await asyncio.sleep(0.05)
+    raise TimeoutError(f"workflow {workflow_id} never ended: {row}")
+
+
 async def step_names(workflow_id: str) -> list[str]:
     rows = await db.query(
         "SELECT function_name FROM dbos.operation_outputs WHERE workflow_uuid = %s ORDER BY function_id", (workflow_id,)

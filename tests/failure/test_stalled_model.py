@@ -5,7 +5,7 @@ import time
 import pytest
 
 from tests.agent.helpers import Chat, saved_messages
-from tests.payments.helpers import workflow_row
+from tests.payments.helpers import workflow_ended
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -33,7 +33,7 @@ async def test_a_model_that_never_answers_ends_the_turn_when_its_time_is_up(api)
     found = await chat.events(posted["turn_id"])
     assert found[-1]["type"] == "turn_end" and found[-1]["data"]["status"] == "stopped"
     # The workflow ended normally, and the model is told next time why there was no reply.
-    assert (await workflow_row(posted["turn_id"]))["status"] == "SUCCESS"
+    assert (await workflow_ended(posted["turn_id"]))["status"] == "SUCCESS"
     kept = await saved_messages(posted["turn_id"])
     assert "silent hello" in kept and "[Automated message] The previous turn was stopped before a reply" in kept
 

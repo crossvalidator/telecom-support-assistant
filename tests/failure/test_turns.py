@@ -7,7 +7,7 @@ import pytest
 
 from telco import conversations, events
 from tests.agent.helpers import Chat, payment_requests, saved_messages, tool_calls, types
-from tests.payments.helpers import bill_status, step_names, workflow_row
+from tests.payments.helpers import bill_status, step_names, workflow_ended, workflow_row
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -69,7 +69,7 @@ async def test_interrupt_in_the_middle_of_a_reply_keeps_what_was_written(api):
     assert "drip hello" in kept and turn["reply"] in kept and "[Automated message] The user interrupted the previous turn" in kept
     # The conversation carries on, and the workflow ended normally: nothing is left running.
     assert (await chat.say("hello"))["status"] == "completed"
-    assert (await workflow_row(turn_id))["status"] == "SUCCESS"
+    assert (await workflow_ended(turn_id))["status"] == "SUCCESS"
 
 
 async def test_interrupt_before_a_tool_runs_stops_the_tool(api):
@@ -101,7 +101,7 @@ async def test_interrupt_while_the_model_says_nothing_stops_at_once(api):
     assert time.monotonic() - asked < 5
     assert (turn["status"], turn["reason"], turn["reply"]) == ("cancelled", "cancel_requested", None)
     # The workflow ended normally, and the conversation carries on.
-    assert (await workflow_row(posted["turn_id"]))["status"] == "SUCCESS"
+    assert (await workflow_ended(posted["turn_id"]))["status"] == "SUCCESS"
     assert "silent hello" in await saved_messages(posted["turn_id"])
     # A turn that ended with no answer at all does not disturb the ones after it: each keeps its own
     # message and its own reply.
@@ -225,7 +225,7 @@ async def test_worker_dies_mid_turn_after_starting_a_payment_request(api, worker
     assert types(found).count("payment_request") == 1 and types(found).count("turn_start") == 1
     assert tool_calls(found) == ["identify_customer", "get_bills", "send_payment_request"]
     assert (await step_names(turn_id))[: len(steps_before)] == steps_before
-    assert await workflow_row(turn_id) == {"status": "SUCCESS", "recovery_attempts": 2}
+    assert await workflow_ended(turn_id) == {"status": "SUCCESS", "recovery_attempts": 2}
 
 
 async def test_a_message_sent_while_the_worker_is_down_is_answered_when_it_returns(api, workers):

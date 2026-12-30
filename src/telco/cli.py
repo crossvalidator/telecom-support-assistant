@@ -250,13 +250,16 @@ class Session:
             self.start("result")
             console.print(f"[{colour}]Payment request {data['status'].replace('_', ' ')}; bill {data['bill_id']} is {data['bill_status']}.[/{colour}]")
         elif kind == "turn_end":
-            if data["status"] == "completed" and not self.streamed and data.get("reply"):
+            too_long = data.get("reason") == "conversation_too_long"  # no model ran: the reply is the transfer message
+            if (data["status"] == "completed" or too_long) and not self.streamed and data.get("reply"):
                 self.speak(data["reply"])
             self.line()
             self.flush_calls()
             self.labelled = False
             if data["status"] == "cancelled":
                 self.note("(interrupted; what was written so far is kept)")
+            elif too_long:
+                self.note("(the conversation is too long to continue here; it was handed to a person)")
             elif data["status"] != "completed":
                 self.start("result")
                 console.print(f"[red]The assistant could not finish ({data['status']}: {data['reason']}). Please try again.[/red]")

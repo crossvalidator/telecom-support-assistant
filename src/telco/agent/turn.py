@@ -4,7 +4,8 @@ A turn is one message in, as many model calls and tool calls as the agent
 needs, and one reply recorded:
 
     begin_turn            queued -> running; load what was said before, and decide what of it the model is sent
-    the agent             model calls and tool calls, each a saved step
+    the agent             model calls and tool calls, each a saved step; or, if the conversation is too long to
+                          send to a model at all, no model call and a handoff to a person
     finish_turn           save the reply and the new messages; running -> completed
     consider_compaction   if the conversation has grown long, ask for a summary of its older turns
 
@@ -93,7 +94,7 @@ from ..runtime import COMPACTIONS_QUEUE
 from . import citations, fake_model, instructions, statements
 from . import summary as agent_summary
 from .elision_rules import RULES
-from .tools import Deps, tools, transfer_to_human_agents
+from .tools import TRANSFER_MESSAGE, Deps, record_transfer, tools, transfer_to_human_agents
 
 log = logging.getLogger("telco.agent")
 
@@ -116,6 +117,9 @@ WHY_NO_REPLY = {
     "failed": "The previous turn ended with an internal error before a reply.",
 }
 
+
+# Why a turn was handed to a person without a model call, as the handoff records it and as the next turn's model is told.
+TOO_LONG = "The conversation is too long to continue here."
 
 # ---------------------------------------------------------------- steps
 
@@ -158,13 +162,17 @@ async def begin_turn(job: dict[str, Any]) -> dict[str, Any]:
     # is of something much larger, and no size check is made. This turn's own calls give the next turn its count.
     size, counted = measured(history)
     sent_then = next((turn["compaction_id"] for turn in history if turn["turn_id"] == counted), None)
+    await events.from_step(conversation_id, "turn_start", {"turn_id": turn_id, "origin": job["origin"], "text": job["text"]})
     if counted is not None and sent_then != (summary["decision_id"] if summary else None):
         log.info("first turn on a new summary: no size check", extra={"compaction_id": summary["decision_id"] if summary else None})
         replaced = await replacements.of(conversation_id)
+    elif compaction.too_long(size):
+        # Summaries have not kept the conversation small enough to send. No model is called: see ``_hand_off``.
+        log.error("conversation too long for a turn", extra={"tokens": size, "handoff_tokens": compaction.limits.handoff_tokens})
+        return {"outcome": "too_long", "tokens": size}
     else:
         replaced = await shorten(conversation_id, turn_id, recent, size)
 
-    await events.from_step(conversation_id, "turn_start", {"turn_id": turn_id, "origin": job["origin"], "text": job["text"]})
     sent = {key: summary[key] for key in ("decision_id", "through_turn_id", "summary")} if summary else None
     return {"outcome": "started", "history": history, "replacements": replaced, "compaction": sent}
 
@@ -689,6 +697,8 @@ async def agent_turn(job: dict[str, Any]) -> dict[str, Any]:
         _running[job["turn_id"]] = Running()  # before the first look at the row, so no request falls between the two
         try:
             started = await begin_turn(job)
+            if started["outcome"] == "too_long":
+                return await _hand_off(job)
             if started["outcome"] != "started":
                 return started  # the turn does not exist or has already ended; nothing to do
             ended = await _run(job, started)
@@ -696,6 +706,26 @@ async def agent_turn(job: dict[str, Any]) -> dict[str, Any]:
             return ended
         finally:
             _running.pop(job["turn_id"], None)
+
+
+async def _hand_off(job: dict[str, Any]) -> dict[str, Any]:
+    """End a turn whose conversation is too long to send: no model call, a handoff to a person, the fixed transfer message.
+
+    The customer's message is saved, with a note of what happened. No model
+    answered, so the conversation's size is still the one that led here, and
+    every later turn ends the same way, unless a summary that was on its way
+    is finished: the next turn is then sent that summary and runs as usual.
+    """
+    await record_transfer(job["conversation_id"], job["turn_id"], TOO_LONG)
+    ended = {
+        "status": "stopped", "reason": "conversation_too_long", "reply": TRANSFER_MESSAGE, "references": [],
+        "usage": {"model_calls": 0, "tool_calls": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0},
+    }  # fmt: skip
+    said = [
+        ModelRequest(parts=[UserPromptPart(job["text"])]),
+        ModelRequest(parts=[UserPromptPart(statements.automated(f"{TOO_LONG} The user was transferred to a human agent and no reply was written."))]),
+    ]
+    return await finish_turn(job, ended, ModelMessagesTypeAdapter.dump_python(said, mode="json"))
 
 
 async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
