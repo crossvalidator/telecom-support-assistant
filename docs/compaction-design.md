@@ -231,6 +231,7 @@ tables, under the same ID. There is no state column of ours.
 | The end-of-turn check raises | Logged. The turn has already ended and its reply is saved. The next turn checks again. |
 | A second job is queued while one is unfinished | DBOS refuses it. |
 | A job finishes while a turn is running | That turn is unaffected. The rule above stops a needless second job. |
+| The newest summary cannot be read when a turn begins | The step that begins a turn is tried up to five times. If the read still fails on the last, the turn begins with no summary and is sent the whole conversation. An error is logged and the turn's row says no summary was sent. |
 | The step that begins a turn runs twice | The summary is chosen once, when the turn moves from queued to running, and saved on its row. A second run reads the row and uses the same summary. |
 | The workflow is re-run after a crash | It reads the step's saved result: the same summary and the same messages as the first time. |
 | The conversation stays over the limit although a summary is in use | The next job summarises further, if there are turns to add. Otherwise nothing is queued, and the hard limit is what ends it. |

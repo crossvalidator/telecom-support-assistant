@@ -100,3 +100,20 @@ def test_the_limits_are_looked_up_by_model_name():
         "trigger_tokens": 90000, "min_freed_tokens": 20000, "characters_per_token": 2.1,
         "keep_recent_results": 3, "min_result_characters": 250, "tools": None,
     }  # fmt: skip
+
+
+async def test_a_summary_that_cannot_be_read_is_tried_again_and_then_the_turn_begins_without_one(monkeypatch, caplog):
+    import pytest
+
+    from telco.context import summaries
+
+    async def fails(conversation_id):
+        raise ConnectionError("the database went away")
+
+    monkeypatch.setattr(summaries, "newest", fails)
+    # Not the last attempt: the error is raised, so the step is tried again.
+    with pytest.raises(ConnectionError):
+        await agent_turn.newest_summary("c1", last_attempt=False)
+    # The last attempt: the turn is not failed for the sake of a summary.
+    assert await agent_turn.newest_summary("c1", last_attempt=True) is None
+    assert "reading the summary failed" in caplog.text

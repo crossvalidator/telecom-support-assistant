@@ -120,7 +120,11 @@ WHY_NO_REPLY = {
 # ---------------------------------------------------------------- steps
 
 
-@DBOS.step(name="begin_turn")
+# How many times the step that begins a turn is tried. It only reads, and marks the turn as running once, so it is safe to run again.
+BEGIN_ATTEMPTS = 5
+
+
+@DBOS.step(name="begin_turn", retries_allowed=True, max_attempts=BEGIN_ATTEMPTS, interval_seconds=0.5, backoff_rate=2.0)
 async def begin_turn(job: dict[str, Any]) -> dict[str, Any]:
     """Mark the turn as running and load what the model is to be sent.
 
@@ -134,9 +138,13 @@ async def begin_turn(job: dict[str, Any]) -> dict[str, Any]:
     turn's row as the turn moves from queued to running, and what is used is
     what the row says. If this step runs a second time, a summary finished in
     between is not picked up.
+
+    The step is tried several times, so a database that does not answer for
+    a moment does not cost the customer their reply.
     """
     conversation_id, turn_id = job["conversation_id"], job["turn_id"]
-    newest = await summaries.newest(conversation_id)
+    status = DBOS.step_status
+    newest = await newest_summary(conversation_id, last_attempt=status is None or (status.current_attempt or 0) >= BEGIN_ATTEMPTS - 1)
     row = await conversations.begin_turn(turn_id, model_name(), newest["decision_id"] if newest else None)
     if row is None:
         return {"outcome": "not_runnable"}
@@ -159,6 +167,23 @@ async def begin_turn(job: dict[str, Any]) -> dict[str, Any]:
     await events.from_step(conversation_id, "turn_start", {"turn_id": turn_id, "origin": job["origin"], "text": job["text"]})
     sent = {key: summary[key] for key in ("decision_id", "through_turn_id", "summary")} if summary else None
     return {"outcome": "started", "history": history, "replacements": replaced, "compaction": sent}
+
+
+async def newest_summary(conversation_id: str, *, last_attempt: bool) -> dict[str, Any] | None:
+    """The conversation's newest finished summary, for a turn that is about to begin.
+
+    A summary is never a reason for a turn to fail. If reading it raises, the
+    step is tried again. If it still raises on the last attempt, the turn
+    begins with no summary and is sent the whole conversation: the error is
+    logged, and the turn's row says that no summary was sent.
+    """
+    try:
+        return await summaries.newest(conversation_id)
+    except Exception as error:
+        if not last_attempt:
+            raise
+        log.error("reading the summary failed; the turn is sent the whole conversation", extra={"error": f"{type(error).__name__}: {error}"}, exc_info=True)
+        return None
 
 
 async def shorten(conversation_id: str, turn_id: str, turns: list[dict[str, Any]], size: int | None = None) -> list[dict[str, Any]]:
