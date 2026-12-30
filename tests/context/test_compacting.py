@@ -77,8 +77,8 @@ async def test_a_second_summary_starts_from_the_first_and_reads_the_turns_since(
     newest = await summaries.newest(chat.id)
     assert newest["through_turn_id"] == third and newest["summary"]["current_state"] == "Turns 2 to 3 were summarised."
     assert newest["summary"]["established_facts"] == [{"claim": "An earlier summary covered turns 1 to 1.", "turn": 1}]
-    # Turn 1, where the customer was identified, was not read again: it reached this summary only through the first.
-    assert newest["summary"]["customer"]["identified"] is False
+    # Turn 1, where the customer was identified, was not read again: who they are reached this summary through the first.
+    assert newest["summary"]["customer"] == {"identified": True, "customer_id": "C1001", "name": None}
     assert await summaries.get(earlier["decision_id"]) == earlier  # the first is as it was saved
 
 

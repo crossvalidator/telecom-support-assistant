@@ -387,11 +387,12 @@ code queues with is registered.
 | `conversations.history()` | Also returns each turn's `compaction_id`. |
 | `agent/turn.py`, `begin_turn` step | Reads the newest finished summary, begins the turn with it, reads the turn's row back and uses the summary named there. Builds the kept turns. If the turn before was sent the same summary, takes the size from the provider's count, checks the hard limit and runs elision on the kept turns; if this summary is new, does neither. Returns the summary with the history and the replacements. |
 | `agent/turn.py`, `_run` | Sends the summary message, then the kept turns. References are still checked against the whole saved conversation. |
-| `agent/turn.py`, new step `consider_compaction` | Runs after `finish_turn`. Applies the two rules, queues the job, treats DBOS's refusal as nothing to do. Inside a `try`. |
+| `agent/turn.py`, new step `consider_compaction` | Runs after `finish_turn`. Applies the two rules and returns the job to queue, or why none is wanted. It uses the provider's count only if it comes from the turn that just ended: a turn that made no model call measured nothing. |
+| `agent/turn.py`, `ask_for_summary` | Calls that step, then queues the job from the workflow itself, not from a step. DBOS then saves the outcome of queueing, a refusal included, so a workflow that is run again does not queue a second time. A refusal is treated as nothing to do. All of it is inside a `try`. |
 | `agent/turn.py`, hard limit | `begin_turn` returns `too_long`; the workflow records the handoff with the existing step and ends the turn with the transfer message. |
-| `context/elision.py`, `tokens()` | Also returns which turn the count came from, so the caller can compare summaries. |
+| `context/elision.py` | A new `measured()` returns the count and which turn it came from, so the caller can compare summaries. `tokens()` is the count alone, as before. |
 | `context/replacements.py` | Reads only rows of kind `elision`. Decisions are listed with their kind. One function writes a decision of either kind; it locks the conversation's row first, because a turn's start and a job's end can now save at the same moment and decisions are numbered in order. |
-| `agent/fake_model.py` | A scripted summariser that answers in the schema, and fails, breaks or is slow when the text holds a test word. `recount` also reports whether a summary was sent. |
+| `agent/fake_model.py` | A scripted summariser that answers in the schema, and fails, breaks or is slow when the text holds a test word. `recount` also reports the summary it was sent and how many customer messages came after it. The scripted model reads who the customer is from a summary, as a real model would, and the scripted summariser carries that over from an earlier summary. |
 | `control.py`, `cli.py` | The conversation view shows compaction decisions, their summaries, and the state of a job that has not ended, read from DBOS by its ID. |
 | `seed.py` | Nothing: the tables are already in the reset. |
 

@@ -96,12 +96,19 @@ async def turns(conversation_id: str) -> list[dict[str, Any]]:
     return await db.query("SELECT * FROM support.turns WHERE conversation_id = %s ORDER BY created_at, turn_id", (conversation_id,))
 
 
-async def begin_turn(turn_id: str, model: str) -> dict[str, Any] | None:
-    """Mark a queued turn as running. Returns the turn, or ``None`` if it does not exist or has already ended."""
+async def begin_turn(turn_id: str, model: str, compaction_id: str | None = None) -> dict[str, Any] | None:
+    """Mark a queued turn as running. Returns the turn, or ``None`` if it does not exist or has already ended.
+
+    ``compaction_id`` names the summary this turn is to be sent (see
+    ``context/summaries.py``), or is ``None`` for none. It is saved in the
+    same update, so it is chosen once: a second call changes nothing, and the
+    row it returns says what the first call chose.
+    """
     async with db.transaction() as conn:
         await conn.execute(
-            "UPDATE support.turns SET status = 'running', started_at = now(), model = %s WHERE turn_id = %s AND status = 'queued'",
-            (model, turn_id),
+            "UPDATE support.turns SET status = 'running', started_at = now(), model = %s, compaction_id = %s "
+            "WHERE turn_id = %s AND status = 'queued'",
+            (model, compaction_id, turn_id),
         )
         row = await db.fetch_one(conn, "SELECT * FROM support.turns WHERE turn_id = %s", (turn_id,))
         return row if row is not None and row["status"] == "running" else None
@@ -149,12 +156,14 @@ async def cancel_requested_among(turn_ids: list[str]) -> list[str]:
 
 
 async def history(conversation_id: str) -> list[dict[str, Any]]:
-    """Every message saved in this conversation, as ``[{"turn_id", "messages"}]``: oldest turn first, messages as saved JSON.
+    """Every message saved in this conversation, as ``[{"turn_id", "messages", "compaction_id"}]``: oldest turn first, messages as saved JSON.
 
-    This is the whole conversation. What a model is sent of it may be shorter: see ``context/elision.py``.
+    This is the whole conversation. What a model is sent of it may be shorter:
+    see ``context/elision.py`` and ``context/compaction.py``. ``compaction_id``
+    names the summary that turn was sent in place of its older turns, or is ``None``.
     """
     return await db.query(
-        "SELECT m.turn_id::text, m.messages FROM support.messages m JOIN support.turns t USING (turn_id) "
+        "SELECT m.turn_id::text, m.messages, t.compaction_id::text FROM support.messages m JOIN support.turns t USING (turn_id) "
         "WHERE m.conversation_id = %s ORDER BY t.created_at, t.turn_id",
         (conversation_id,),
     )

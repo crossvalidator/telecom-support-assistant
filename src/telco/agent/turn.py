@@ -3,9 +3,16 @@
 A turn is one message in, as many model calls and tool calls as the agent
 needs, and one reply recorded:
 
-    begin_turn      queued -> running; load what was said before
-    the agent       model calls and tool calls, each a saved step
-    finish_turn     save the reply and the new messages; running -> completed
+    begin_turn            queued -> running; load what was said before, and decide what of it the model is sent
+    the agent             model calls and tool calls, each a saved step
+    finish_turn           save the reply and the new messages; running -> completed
+    consider_compaction   if the conversation has grown long, ask for a summary of its older turns
+
+A long conversation is not sent whole. Its older turns are sent as one summary
+(``context/compaction.py``) and old tool results as short markers
+(``context/elision.py``). Both change only what the model is sent: the saved
+messages stay whole. The summary is written by a job of its own, which no
+turn waits for.
 
 The reply that is saved is everything the customer was shown during the turn:
 every piece of text the model wrote, in order, not only its last answer.
@@ -47,7 +54,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, AsyncIterable, AsyncIterator
 
-from dbos import DBOS
+from dbos import DBOS, SetEnqueueOptions, SetWorkflowID
+from dbos._error import DBOSQueueDeduplicatedError
 from pydantic_ai import Agent, ModelRetry, RunContext, ToolOutput, capture_run_messages
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.durable_exec.dbos import DBOSDurability
@@ -73,12 +81,17 @@ from pydantic_ai.models import StreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.usage import RunUsage, UsageLimits
 
-from .. import conversations, events, signals
+from .. import conversations, events, jobs, signals
 from ..config import SCRIPTED_MODEL, settings
-from ..context import replacements
-from ..context.elision import Elision, Limits, tokens
+from ..context import compaction as compactions
+from ..context import replacements, summaries
+from ..context.compacting import compact_conversation
+from ..context.compaction import Compaction
+from ..context.elision import Elision, Limits, measured
 from ..observability import logs
+from ..runtime import COMPACTIONS_QUEUE
 from . import citations, fake_model, instructions, statements
+from . import summary as agent_summary
 from .elision_rules import RULES
 from .tools import Deps, tools, transfer_to_human_agents
 
@@ -111,21 +124,49 @@ WHY_NO_REPLY = {
 async def begin_turn(job: dict[str, Any]) -> dict[str, Any]:
     """Mark the turn as running and load what the model is to be sent.
 
-    The result holds the whole saved conversation and the replacements in
-    force, not the shortened conversation itself. A re-run of the workflow
+    The result holds the whole saved conversation, the summary this turn is
+    sent in place of its older turns, and the replacements in force. It does
+    not hold the shortened conversation itself. A re-run of the workflow
     reads this result back, so it builds the same messages for the model as
     the first run did, whatever has been saved since.
+
+    The summary is chosen once: the newest finished one is saved on the
+    turn's row as the turn moves from queued to running, and what is used is
+    what the row says. If this step runs a second time, a summary finished in
+    between is not picked up.
     """
-    if await conversations.begin_turn(job["turn_id"], model_name()) is None:
+    conversation_id, turn_id = job["conversation_id"], job["turn_id"]
+    newest = await summaries.newest(conversation_id)
+    row = await conversations.begin_turn(turn_id, model_name(), newest["decision_id"] if newest else None)
+    if row is None:
         return {"outcome": "not_runnable"}
-    history = await conversations.history(job["conversation_id"])
-    replaced = await shorten(job["conversation_id"], job["turn_id"], history)
-    await events.from_step(job["conversation_id"], "turn_start", {"turn_id": job["turn_id"], "origin": job["origin"], "text": job["text"]})
-    return {"outcome": "started", "history": history, "replacements": replaced}
+    summary = await summaries.get(str(row["compaction_id"])) if row["compaction_id"] else None
+    history = await conversations.history(conversation_id)
+    _, recent = Compaction.view(history, summary)
+
+    # The size is the provider's count from the last model call. That call was made in some earlier turn, and the
+    # count describes what that turn was sent. If it was sent the same summary as this one, the count holds for this
+    # turn too. If not, this is the first turn on a new summary: the conversation has just been shortened, the count
+    # is of something much larger, and no size check is made. This turn's own calls give the next turn its count.
+    size, counted = measured(history)
+    sent_then = next((turn["compaction_id"] for turn in history if turn["turn_id"] == counted), None)
+    if counted is not None and sent_then != (summary["decision_id"] if summary else None):
+        log.info("first turn on a new summary: no size check", extra={"compaction_id": summary["decision_id"] if summary else None})
+        replaced = await replacements.of(conversation_id)
+    else:
+        replaced = await shorten(conversation_id, turn_id, recent, size)
+
+    await events.from_step(conversation_id, "turn_start", {"turn_id": turn_id, "origin": job["origin"], "text": job["text"]})
+    sent = {key: summary[key] for key in ("decision_id", "through_turn_id", "summary")} if summary else None
+    return {"outcome": "started", "history": history, "replacements": replaced, "compaction": sent}
 
 
-async def shorten(conversation_id: str, turn_id: str, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+async def shorten(conversation_id: str, turn_id: str, turns: list[dict[str, Any]], size: int | None = None) -> list[dict[str, Any]]:
     """The replacements in force for this turn, after deciding whether the conversation needs more of them.
+
+    ``turns`` are the turns the model is sent whole, and ``size`` the
+    conversation's size in tokens: by default, the provider's count from the
+    last model call in ``turns``.
 
     Once the conversation has reached its size limit, a decision is taken and
     saved, with any results it replaces. Under the limit nothing is written.
@@ -136,7 +177,7 @@ async def shorten(conversation_id: str, turn_id: str, history: list[dict[str, An
     """
     saved = await replacements.of(conversation_id)
     try:
-        decision = elision.plan(history, saved, tokens(history))
+        decision = elision.plan(turns, saved, measured(turns)[0] if size is None else size)
         if decision is None:
             return saved
         recorded = await replacements.record(conversation_id=conversation_id, turn_id=turn_id, decision=decision, settings=elision.settings())
@@ -173,6 +214,71 @@ async def finish_turn(job: dict[str, Any], ended: dict[str, Any], messages: list
     log.info("turn ended", extra={"status": ended["status"], "reason": ended["reason"], **ended["usage"]})
     await events.from_step(conversation_id, "turn_end", result)
     return result
+
+
+@DBOS.step(name="consider_compaction")
+async def consider_compaction(job: dict[str, Any], sent: dict[str, Any] | None) -> dict[str, Any]:
+    """Whether the turn that just ended leaves the conversation long enough to ask for a summary, and the job if so.
+
+    ``sent`` is the summary this turn was sent, or ``None``. The result is
+    ``{"outcome": "wanted", "job": ...}`` or ``{"outcome": "nothing", "why": ...}``.
+
+    The size is the provider's count from this turn's own last model call. A
+    turn that made no model call measured nothing, and asks for nothing.
+
+    Nothing is asked for either when a newer summary than ``sent`` has been
+    finished: that one was written while this turn ran, no turn has been sent
+    it yet, and the size just measured is of the conversation without it.
+    """
+    conversation_id, turn_id = job["conversation_id"], job["turn_id"]
+    history = await conversations.history(conversation_id)
+    size, counted = measured(history)
+    if counted != turn_id:
+        return {"outcome": "nothing", "why": "no_model_call_in_this_turn"}
+    plan = compaction.plan(history, sent, size)
+    if plan is None:
+        return {"outcome": "nothing", "why": "not_needed", "tokens": size}
+    newest = await summaries.newest(conversation_id)
+    if (newest["decision_id"] if newest else None) != (sent["decision_id"] if sent else None):
+        return {"outcome": "nothing", "why": "a_newer_summary_is_not_in_use_yet", "tokens": size}
+    return {
+        "outcome": "wanted",
+        "job": jobs.compact_conversation(
+            conversation_id=conversation_id, turn_id=turn_id, through_turn_id=plan["through_turn_id"],
+            previous_compaction_id=sent["decision_id"] if sent else None, tokens_at_trigger=plan["tokens_at_trigger"],
+            summary=agent_summary.NAME, settings=compaction.settings(),
+        ),
+    }  # fmt: skip
+
+
+async def ask_for_summary(job: dict[str, Any], sent: dict[str, Any] | None) -> None:
+    """After a turn has ended: put a summary job on its queue if the conversation has grown long enough.
+
+    The customer already has the reply, and no turn waits for the job. One
+    conversation has at most one unfinished job: it is queued under the
+    conversation's ID, and DBOS refuses a second while the first is queued or
+    running. That refusal means a summary is already on its way.
+
+    Asking is never a reason for a turn to fail. If anything here raises, it
+    is logged, and the next turn to end asks again.
+    """
+    try:
+        considered = await consider_compaction(job, sent)
+        if considered["outcome"] != "wanted":
+            return
+        wanted = considered["job"]
+        asked = {"through_turn_id": wanted["through_turn_id"], "tokens_at_trigger": wanted["tokens_at_trigger"]}
+        try:
+            # Run from the workflow, not from a step, so that DBOS saves the outcome, refusal included, and a re-run
+            # of this workflow reads it back instead of queueing again.
+            with SetWorkflowID(summaries.decision_id(job["turn_id"])), SetEnqueueOptions(deduplication_id=job["conversation_id"]):
+                await DBOS.enqueue_workflow_async(COMPACTIONS_QUEUE, compact_conversation, wanted)
+        except DBOSQueueDeduplicatedError:
+            log.info("no summary asked for: one is already on its way", extra=asked)
+            return
+        log.info("summary asked for", extra=asked)
+    except Exception as error:
+        log.error("asking for a summary failed; the turn has ended as it would have", extra={"error": f"{type(error).__name__}: {error}"}, exc_info=True)
 
 
 # ---------------------------------------------------------------- limits
@@ -481,6 +587,17 @@ def build_elision() -> Elision:
 elision = build_elision()
 
 
+def build_compaction() -> Compaction:
+    """This agent's compaction, from the settings. See ``context/compaction.py``. What its summaries hold is in ``summary.py``."""
+    return Compaction(
+        limits=compactions.Limits.for_model(json.loads(settings.compaction_limits), model_name()),
+        keep_recent_turns=settings.compaction_keep_recent_turns,
+    )
+
+
+compaction = build_compaction()
+
+
 def _sections(ctx: RunContext[Deps]) -> dict[str, dict[str, Any]]:
     """Every section a search has returned in this conversation: in earlier turns, as saved, and in this turn so far."""
     running = _running.get(ctx.deps.turn_id)
@@ -549,18 +666,23 @@ async def agent_turn(job: dict[str, Any]) -> dict[str, Any]:
             started = await begin_turn(job)
             if started["outcome"] != "started":
                 return started  # the turn does not exist or has already ended; nothing to do
-            return await _run(job, started)
+            ended = await _run(job, started)
+            await ask_for_summary(job, started.get("compaction"))
+            return ended
         finally:
             _running.pop(job["turn_id"], None)
 
 
 async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
     deps = Deps(conversation_id=job["conversation_id"], turn_id=job["turn_id"])
-    turns, replaced = _loaded(started)
-    # What the model is sent: the saved conversation, with each replaced tool result as its marker.
-    history = ModelMessagesTypeAdapter.validate_python(Elision.view(turns, replaced))
+    turns, replaced, summary = _loaded(started)
+    # What the model is sent: the summary of the older turns, if there is one, then the turns after them, with each
+    # replaced tool result as its marker.
+    summarised, recent = Compaction.view(turns, summary)
+    history = ModelMessagesTypeAdapter.validate_python(([summarised] if summarised else []) + Elision.view(recent, replaced))
     # References are checked and linked against the whole saved conversation, not against what the model is sent.
-    whole = ModelMessagesTypeAdapter.validate_python([message for turn in turns for message in turn["messages"]]) if replaced else history
+    shortened = bool(replaced) or summarised is not None
+    whole = ModelMessagesTypeAdapter.validate_python([message for turn in turns for message in turn["messages"]]) if shortened else history
     earlier = citations.sections_in(whole)
     if (running := _running.get(job["turn_id"])) is not None:
         running.sections = earlier
@@ -603,17 +725,17 @@ async def _run(job: dict[str, Any], started: dict[str, Any]) -> dict[str, Any]:
     return await finish_turn(job, ended, ModelMessagesTypeAdapter.dump_python(new, mode="json"))
 
 
-def _loaded(started: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The saved conversation, by turn, and the replacements in force, from the result of ``begin_turn``.
+def _loaded(started: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
+    """The saved conversation, by turn, the replacements in force and the summary sent, from the result of ``begin_turn``.
 
-    A turn that began on the version before this one has a result of the
-    older shape: the messages in one list and no replacements. It is read as
-    one turn with nothing replaced, so a deploy does not strand it.
+    A turn that began on an earlier version has a result of an older shape:
+    no summary, and before that the messages in one list and no replacements.
+    It is read as it was meant, so a deploy does not strand it.
     """
     turns = started["history"]
     if turns and "messages" not in turns[0]:
         turns = [{"turn_id": "", "messages": turns}]
-    return turns, started.get("replacements", [])
+    return turns, started.get("replacements", []), started.get("compaction")
 
 
 def _own(seen: list[ModelMessage], history: list[ModelMessage]) -> int:

@@ -79,12 +79,16 @@ async def test_a_failure_while_saving_keeps_the_replacements_already_on_record(s
     assert await agent_turn.shorten(conversation_id, str(third["turn_id"]), more) == earlier
 
 
-def test_a_turn_begun_on_the_version_before_is_read_as_one_turn_with_nothing_replaced():
+def test_a_turn_begun_on_an_earlier_version_is_read_as_it_was_meant():
+    # The first shape: the messages in one list. One turn, nothing replaced, no summary.
     old = {"outcome": "started", "history": [{"kind": "request", "parts": []}, {"kind": "response", "parts": []}]}
-    assert agent_turn._loaded(old) == ([{"turn_id": "", "messages": old["history"]}], [])
-    new = {"outcome": "started", "history": [{"turn_id": "t1", "messages": []}], "replacements": [{"tool": "get_lines"}]}
-    assert agent_turn._loaded(new) == (new["history"], new["replacements"])
-    assert agent_turn._loaded({"outcome": "started", "history": []}) == ([], [])
+    assert agent_turn._loaded(old) == ([{"turn_id": "", "messages": old["history"]}], [], None)
+    # The shape before summaries: turns and replacements, and no summary.
+    before = {"outcome": "started", "history": [{"turn_id": "t1", "messages": []}], "replacements": [{"tool": "get_lines"}]}
+    assert agent_turn._loaded(before) == (before["history"], before["replacements"], None)
+    new = {**before, "compaction": {"decision_id": "d1", "through_turn_id": "t1", "summary": {}}}
+    assert agent_turn._loaded(new) == (new["history"], new["replacements"], new["compaction"])
+    assert agent_turn._loaded({"outcome": "started", "history": []}) == ([], [], None)
 
 
 def test_the_limits_are_looked_up_by_model_name():

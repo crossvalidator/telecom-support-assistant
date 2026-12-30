@@ -25,11 +25,15 @@ Words that make it misbehave, for failure tests:
 
 And two that make it report what it was sent, for tests of a shortened conversation:
 
-    recount    it says how many tool results it was sent whole and how many as markers
+    recount    it says how many tool results it was sent whole and how many as markers; if it was sent a summary
+               of older turns, also what that summary says it covers and how many customer messages came after it
     recall S12 it cites that section without searching again, as a model does from an earlier result
 
 It reports the size of what it was sent, in tokens, as a provider does: the
 length of the messages' content divided by ``ELISION_CHARACTERS_PER_TOKEN``.
+
+When it is sent a summary in place of older turns, it reads who the customer
+is from the summary, as a model would.
 
 It also stands in for the model that writes a summary of a long conversation
 (``summariser``). Words in the conversation make that one misbehave:
@@ -53,6 +57,7 @@ from pydantic_ai.models import StreamedResponse
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from ..config import SCRIPTED_MODEL, settings
+from ..context.compaction import PREFACE
 from .statements import MARKER
 
 RETRY_FEEDBACK = "<pyai:retry_feedback>"
@@ -107,11 +112,15 @@ class Seen:
         self.returns: list[tuple[str, Any]] = []  # tool results since the latest of those
         self.identified = False
         self.rejected = False  # the previous reply in this turn was sent back
+        self.summary: dict[str, Any] | None = None  # the summary sent in place of older turns, if one was
         for message in messages:
             for part in message.parts:
                 if part.part_kind == "user-prompt" and isinstance(part.content, str):
                     if RETRY_FEEDBACK in part.content:
                         self.rejected = True
+                    elif part.content.startswith(PREFACE):  # not something the customer said
+                        self.summary = json.loads(part.content[len(PREFACE) :])
+                        self.identified = bool(self.summary["customer"]["identified"])
                     elif part.content.startswith(MARKER):
                         self.automated, self.returns, self.rejected = part.content, [], False
                     else:
@@ -184,6 +193,8 @@ async def agent(messages: list[ModelMessage], info: AgentInfo) -> Out:
         results = [part.content for message in messages for part in message.parts if part.part_kind == "tool-return"]
         markers = sum(1 for content in results if isinstance(content, dict) and content.get("elided") is True)
         yield f"Tool results I was sent whole: {len(results) - markers}. Sent as markers: {markers}."
+        if seen.summary is not None:
+            yield f" Summary: {seen.summary['current_state']} Customer messages after it: {len(seen.texts)}."
         return
     if recalled := re.search(r"\brecall (S\d+)\b", text):
         yield f"As the manual said earlier [{recalled.group(1)}]."
@@ -394,8 +405,9 @@ IDENTIFIED = re.compile(r"^Result of identify_customer: .*?\b(C\d{4})\b", re.MUL
 async def summariser(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     """A summary in this agent's fields, worked out from the text it is sent and nothing else.
 
-    It says which turns it read, who the customer is if a tool result in
-    those turns says so, and whether the text started from an earlier summary.
+    It says which turns it read and whether the text started from an earlier
+    summary. Who the customer is comes from a tool result in those turns, or
+    else from the earlier summary.
     """
     # The first thing it was sent. An answer that was not accepted comes back as a later message, asking again.
     text = next(part.content for message in messages for part in message.parts if part.part_kind == "user-prompt")
@@ -407,8 +419,10 @@ async def summariser(messages: list[ModelMessage], info: AgentInfo) -> ModelResp
         return ModelResponse(parts=[TextPart("Here is a summary in my own words.")])
     turns = [int(number) for number in TURN.findall(text)]
     earlier, customer = EARLIER.search(text), IDENTIFIED.search(text)
+    # The earlier summary is the line after its heading, as JSON.
+    before = json.loads(text[earlier.end() :].lstrip().splitlines()[0])["customer"] if earlier else {"identified": False, "customer_id": None}
     summary = {
-        "customer": {"identified": customer is not None, "customer_id": customer.group(1) if customer else None},
+        "customer": {"identified": True, "customer_id": customer.group(1)} if customer else {"identified": before["identified"], "customer_id": before.get("customer_id")},
         "established_facts": [{"claim": f"An earlier summary covered turns 1 to {earlier.group(1)}.", "turn": int(earlier.group(1))}] if earlier else [],
         "current_state": f"Turns {turns[0]} to {turns[-1]} were summarised." if turns else "No turn was summarised.",
     }

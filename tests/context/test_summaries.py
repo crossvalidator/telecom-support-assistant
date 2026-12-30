@@ -99,3 +99,19 @@ async def test_a_turn_s_start_and_a_job_s_end_saving_at_once_both_get_a_number(s
         *[save(conversation_id, turn, turns[0]) for turn in turns[6:]],
     )
     assert sorted(each["number"] for each in await replacements.decisions(conversation_id)) == list(range(1, 13))
+
+
+async def test_the_summary_a_turn_is_sent_is_chosen_once_when_it_begins(seeded):
+    from telco import conversations
+
+    conversation_id, (first, second, third) = await conversation(3)
+    await save(conversation_id, first, first)
+    await save(conversation_id, second, second)
+
+    began = await conversations.begin_turn(third, "a-model", summaries.decision_id(first))
+    assert began["status"] == "running" and str(began["compaction_id"]) == summaries.decision_id(first)
+    # The step that begins a turn can run twice. The second run changes nothing, and reads what the first chose.
+    again = await conversations.begin_turn(third, "a-model", summaries.decision_id(second))
+    assert str(again["compaction_id"]) == summaries.decision_id(first)
+    # A turn sent no summary says so.
+    assert (await conversations.begin_turn(second, "a-model"))["compaction_id"] is None

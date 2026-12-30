@@ -76,19 +76,28 @@ def characters(content: Any) -> int:
     return len(json.dumps(content, ensure_ascii=False))
 
 
-def tokens(turns: list[dict[str, Any]]) -> int:
-    """How large the conversation is, by the provider's own count.
+def measured(turns: list[dict[str, Any]]) -> tuple[int, str | None]:
+    """How large the conversation is, by the provider's own count, and the turn that count comes from.
 
     The last model answer that reports its tokens gives the size: what the
     model was sent for it (cached tokens included) plus the answer itself. A
-    conversation with no such answer has size 0, so no decision is taken.
+    conversation with no such answer has size 0 and no turn, so no decision
+    is taken.
+
+    The turn matters to a caller that changes what the model is sent between
+    turns: the count describes what that turn was sent, and nothing else.
     """
     for turn in reversed(turns):
         for message in reversed(turn["messages"]):
             usage = message.get("usage") or {}
             if message.get("kind") == MODEL_ANSWER and usage.get("input_tokens"):
-                return usage["input_tokens"] + (usage.get("output_tokens") or 0)
-    return 0
+                return usage["input_tokens"] + (usage.get("output_tokens") or 0), turn["turn_id"]
+    return 0, None
+
+
+def tokens(turns: list[dict[str, Any]]) -> int:
+    """How large the conversation is: the size ``measured`` gives."""
+    return measured(turns)[0]
 
 
 def _results(turns: list[dict[str, Any]]) -> Iterator[tuple[str, dict[str, Any]]]:

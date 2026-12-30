@@ -477,7 +477,8 @@ async def show(api: httpx.AsyncClient, what: str, id: str) -> None:
         for decision in view.get("context_decisions", []):
             replaced = ", ".join(f"{one['tool']} ({one['characters_before']:,} to {one['characters_after']:,} characters)" for one in decision["replacements"])
             console.print(
-                f"context decision {decision['number']} at turn {decision['turn_id'][:8]}: {decision['outcome'].replace('_', ' ')}, "
+                f"context decision {decision['number']} ({decision.get('kind', 'elision')}) at turn {decision['turn_id'][:8]}: "
+                f"{decision['outcome'].replace('_', ' ')}, "
                 f"at {decision['tokens_at_trigger']:,} tokens" + (f"; sent as markers: {replaced}" if replaced else "")
             )
     else:

@@ -2,7 +2,7 @@
 
 import copy
 
-from telco.context.elision import ELIDED, NEVER, NOT_WORTHWHILE, NOTHING_TO_REMOVE, Elision, Limits, Rule, call_again, characters, tokens
+from telco.context.elision import ELIDED, NEVER, NOT_WORTHWHILE, NOTHING_TO_REMOVE, Elision, Limits, Rule, call_again, characters, measured, tokens
 
 LONG = {"rows": "x" * 1000}
 RULES = {"read": Rule(version=2, marker=call_again), "search": Rule(version=1, marker=call_again), "identify": NEVER}
@@ -37,6 +37,8 @@ def test_the_size_is_the_last_answer_that_reports_its_tokens():
     assert tokens([turn("t1", size=500)]) == 510
     # A later answer that reports nothing, as one cut short does, is passed over.
     assert tokens([turn("t1", size=500), turn("t2")]) == 510
+    # The count is of what that turn was sent, so a caller can ask which turn it was.
+    assert measured([turn("t1", size=500), turn("t2")]) == (510, "t1") and measured([turn("t1")]) == (0, None)
 
 
 def test_no_round_under_the_trigger():

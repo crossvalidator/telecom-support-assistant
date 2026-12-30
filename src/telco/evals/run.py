@@ -171,6 +171,8 @@ def shortening(records: list[dict[str, Any]]) -> dict[str, Any]:
                 if event["type"] == "tool_call" and event["data"].get("turn_id") in order
             ]
             for decision in conversation.get("context_decisions", []):
+                if decision.get("kind", "elision") != "elision":  # a decision about a summary replaces no tool result
+                    continue
                 outcomes[decision["outcome"]] = outcomes.get(decision["outcome"], 0) + 1
                 for replaced in decision["replacements"]:
                     tool = tools.setdefault(replaced["tool"], {"replaced": 0, "called_again": 0})
