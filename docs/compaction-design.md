@@ -192,6 +192,7 @@ No new table. The two elision tables take it, with these changes.
 | New column `kind`: `elision` or `compaction`. Existing rows are `elision` | One turn can take an elision decision at its start and cause a compaction at its end |
 | Unique on `(turn_id, kind)`, no longer on `turn_id` alone | The same |
 | `outcome` also allows `compacted` and `failed` | |
+| `tokens_freed` may be null, and is for a compaction | It is not estimated for a summary |
 | New column `reason`, empty unless the outcome is `failed` | Why the job failed |
 
 A compaction's decision row is written by the job when it ends, not when it
@@ -206,7 +207,7 @@ summarising model and the previous summary's ID.
 |---|---|
 | `kind` | `compaction` |
 | `target_turn_id` | K |
-| `target_tool_call_id`, `tool` | Empty. Both columns stop being required |
+| `target_tool_call_id`, `tool` | Null. Both columns stop being required |
 | `replaced_with` | The summary, as JSON |
 | `rule_version` | The schema's version |
 | `characters_before`, `characters_after` | The length of what was summarised and of the summary |
@@ -260,9 +261,11 @@ is noted in `docs/future-work.md`.
 | &nbsp;&nbsp;`handoff_tokens` | 900,000 | Chosen, under the 1,000,000 window |
 | `compaction_keep_recent_turns` | 10 | Chosen |
 | `compaction_model` | empty: the agent's model | |
-| `compaction_max_summary_tokens` | 4,000 | Chosen. A summary with no limit defeats its purpose |
+| `compaction_max_summary_tokens` | 8,000 | Chosen. A summary with no limit defeats its purpose. On a model that reasons before it answers, the reasoning counts |
 | `compaction_timeout_seconds` | 120 | Chosen. One attempt at the summarising call |
+| `compaction_answer_retries` | 2 | Chosen. Times the model is asked again because its answer did not fit the schema |
 | `compactions_concurrency` | 5 | Chosen. Summaries running at once, across all conversations |
+| `compaction_max_recovery_attempts` | 5 | Chosen. Times DBOS carries a job on after its worker died |
 
 The retry numbers are the ones every other model call uses
 (`step_max_attempts` and the two beside it).
@@ -274,14 +277,15 @@ The retry numbers are the ones every other model call uses
 One new job, defined in `jobs.py` like the others:
 
 ```python
-def compact_conversation(*, conversation_id, decision_id, turn_id, through_turn_id,
-                         previous_compaction_id, tokens_at_trigger, summary) -> dict:
+def compact_conversation(*, conversation_id, turn_id, through_turn_id, previous_compaction_id,
+                         tokens_at_trigger, summary, settings) -> dict:
     """Summarise a conversation up to and including ``through_turn_id``."""
 ```
 
-`turn_id` is the turn whose end queued it, `through_turn_id` is K, and
-`summary` is the name the agent's schema is registered under. It is plain
-data with a version.
+`turn_id` is the turn whose end queued it; the job's ID and its decision's ID
+are derived from it. `through_turn_id` is K, `summary` is the name the
+agent's schema is registered under, and `settings` are the limits that led to
+the job. It is plain data with a version.
 
 The job and the turns share nothing in memory. They meet in Postgres: the job
 writes a row, a later turn reads it.
@@ -339,7 +343,7 @@ tool calls, and some providers refuse those when the tools are not also sent.
 ### The workflow: `context/compacting.py`
 
 ```python
-SUMMARIES: dict[str, Summary] = {}        # filled when an agent's module is loaded
+SUMMARIES: dict[str, Registered] = {}     # filled when an agent's module is loaded
 
 @DBOS.workflow(name="compact_conversation", max_recovery_attempts=...)
 async def compact_conversation(job): ...
@@ -347,13 +351,20 @@ async def compact_conversation(job): ...
 
 Steps, in order:
 
-1. `load`: the saved turns up to K, the elision replacements, the previous
-   summary. Builds the transcript.
-2. `summarise`: one model call that must answer in the schema. Retried as
-   described above. Limited by `compaction_timeout_seconds` per attempt and
-   `compaction_max_summary_tokens`.
-3. `save`: the decision row and the summary row in one transaction.
-4. On any failure of 1 to 3: `record_failure` writes the `failed` row.
+1. `write_summary`: reads the saved turns up to K, the elision replacements
+   and the previous summary, builds the transcript, and makes the model call
+   that must answer in the schema. Reading and asking are one step, so the
+   transcript, which can be very long, is not saved as a step's result.
+   Retried as described above, and limited by `compaction_timeout_seconds`
+   per attempt and `compaction_max_summary_tokens`.
+2. `save_summary`: the decision row and the summary row in one transaction.
+3. On any failure of 1 or 2: `record_compaction_failure` writes the `failed`
+   row. When the step ran out of attempts, the reason also says what the last
+   attempt met.
+
+An agent registers its schema together with the model that writes it. The
+model is set up then, so a provider with no key stops the worker at its
+start, not at its first long conversation.
 
 `SUMMARIES` is filled by code when the process starts, as workflows are
 registered. No request writes to it.
@@ -379,8 +390,8 @@ code queues with is registered.
 | `agent/turn.py`, new step `consider_compaction` | Runs after `finish_turn`. Applies the two rules, queues the job, treats DBOS's refusal as nothing to do. Inside a `try`. |
 | `agent/turn.py`, hard limit | `begin_turn` returns `too_long`; the workflow records the handoff with the existing step and ends the turn with the transfer message. |
 | `context/elision.py`, `tokens()` | Also returns which turn the count came from, so the caller can compare summaries. |
-| `context/replacements.py` | Reads only rows of kind `elision`. Decisions are listed with their kind. |
-| `agent/fake_model.py` | A scripted summariser that answers in the schema, and fails when the text holds a test word. `recount` also reports whether a summary was sent. |
+| `context/replacements.py` | Reads only rows of kind `elision`. Decisions are listed with their kind. One function writes a decision of either kind; it locks the conversation's row first, because a turn's start and a job's end can now save at the same moment and decisions are numbered in order. |
+| `agent/fake_model.py` | A scripted summariser that answers in the schema, and fails, breaks or is slow when the text holds a test word. `recount` also reports whether a summary was sent. |
 | `control.py`, `cli.py` | The conversation view shows compaction decisions, their summaries, and the state of a job that has not ended, read from DBOS by its ID. |
 | `seed.py` | Nothing: the tables are already in the reset. |
 

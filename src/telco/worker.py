@@ -19,7 +19,7 @@ from . import db
 from .config import settings
 from .knowledge import reranking
 from .observability import logs, tracing
-from .runtime import PAYMENTS_QUEUE, TURNS_QUEUE, dbos_config
+from .runtime import COMPACTIONS_QUEUE, PAYMENTS_QUEUE, TURNS_QUEUE, dbos_config
 
 log = logging.getLogger("telco.worker")
 
@@ -34,10 +34,11 @@ async def main() -> None:
     traces = tracing.configure("worker", models=True)
     await db.apply_schema()
     DBOS(config=dbos_config(settings))
-    from .agent import turn  # importing registers the workflows
+    from .agent import summary, turn  # importing registers the workflows, and this agent's summary  # noqa: F401
+    from .context import compacting  # noqa: F401
     from .payments import workflows
 
-    DBOS.listen_queues([PAYMENTS_QUEUE, TURNS_QUEUE])
+    DBOS.listen_queues([PAYMENTS_QUEUE, TURNS_QUEUE, COMPACTIONS_QUEUE])
     # Launched from inside the event loop, so DBOS runs workflows on this loop.
     DBOS.launch()
     await DBOS.register_queue_async(PAYMENTS_QUEUE, global_concurrency=settings.payments_concurrency, polling_interval_sec=0.2)
@@ -45,6 +46,8 @@ async def main() -> None:
     await DBOS.register_queue_async(
         TURNS_QUEUE, partition_concurrency=1, worker_concurrency=settings.turns_concurrency, polling_interval_sec=0.2
     )
+    # Summaries never take a turn's place: they have a queue and a limit of their own.
+    await DBOS.register_queue_async(COMPACTIONS_QUEUE, global_concurrency=settings.compactions_concurrency, polling_interval_sec=0.2)
     await DBOS.apply_schedules_async(
         [{"schedule_name": "sweep-payment-requests", "workflow_fn": workflows.sweep_payment_requests, "schedule": settings.sweep_schedule}]
     )
@@ -56,7 +59,7 @@ async def main() -> None:
             await asyncio.to_thread(reranking.load)
         except Exception:
             log.warning("the reranker could not be loaded; search will keep the merged order", exc_info=True)
-    log.info("worker ready", extra={"executor_id": settings.executor_id, "queues": [PAYMENTS_QUEUE, TURNS_QUEUE], "model": settings.model_agent, "traces": str(traces)})
+    log.info("worker ready", extra={"executor_id": settings.executor_id, "queues": [PAYMENTS_QUEUE, TURNS_QUEUE, COMPACTIONS_QUEUE], "model": settings.model_agent, "traces": str(traces)})
     READY_FILE.touch()
 
     stop = asyncio.Event()

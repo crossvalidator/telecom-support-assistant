@@ -30,6 +30,13 @@ And two that make it report what it was sent, for tests of a shortened conversat
 
 It reports the size of what it was sent, in tokens, as a provider does: the
 length of the messages' content divided by ``ELISION_CHARACTERS_PER_TOKEN``.
+
+It also stands in for the model that writes a summary of a long conversation
+(``summariser``). Words in the conversation make that one misbehave:
+
+    summary-fails    its answer never fits the summary's fields
+    summary-breaks   the call raises, as a provider that is down does
+    summary-slow     the answer takes FAKE_SLOW_SECONDS
 """
 
 from __future__ import annotations
@@ -41,7 +48,7 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
 from dbos import DBOS
-from pydantic_ai.messages import ModelMessage
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models import StreamedResponse
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
@@ -375,3 +382,38 @@ class Scripted(FunctionModel):
 
 def build() -> FunctionModel:
     return Scripted(stream_function=agent, model_name=SCRIPTED_MODEL)
+
+
+# ---------------------------------------------------------------- the model that writes a summary
+
+TURN = re.compile(r"^Turn (\d+)$", re.MULTILINE)
+EARLIER = re.compile(r"^Summary of turns 1 to (\d+):$", re.MULTILINE)
+IDENTIFIED = re.compile(r"^Result of identify_customer: .*?\b(C\d{4})\b", re.MULTILINE)
+
+
+async def summariser(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    """A summary in this agent's fields, worked out from the text it is sent and nothing else.
+
+    It says which turns it read, who the customer is if a tool result in
+    those turns says so, and whether the text started from an earlier summary.
+    """
+    # The first thing it was sent. An answer that was not accepted comes back as a later message, asking again.
+    text = next(part.content for message in messages for part in message.parts if part.part_kind == "user-prompt")
+    if "summary-slow" in text:
+        await asyncio.sleep(settings.fake_slow_seconds)
+    if "summary-breaks" in text:
+        raise RuntimeError("the summarising model could not be reached")
+    if "summary-fails" in text:
+        return ModelResponse(parts=[TextPart("Here is a summary in my own words.")])
+    turns = [int(number) for number in TURN.findall(text)]
+    earlier, customer = EARLIER.search(text), IDENTIFIED.search(text)
+    summary = {
+        "customer": {"identified": customer is not None, "customer_id": customer.group(1) if customer else None},
+        "established_facts": [{"claim": f"An earlier summary covered turns 1 to {earlier.group(1)}.", "turn": int(earlier.group(1))}] if earlier else [],
+        "current_state": f"Turns {turns[0]} to {turns[-1]} were summarised." if turns else "No turn was summarised.",
+    }
+    return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, summary)])
+
+
+def build_summariser() -> FunctionModel:
+    return FunctionModel(summariser, model_name=SCRIPTED_MODEL)

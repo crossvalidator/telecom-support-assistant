@@ -17,6 +17,26 @@ def agent_turn(*, conversation_id: str, turn_id: str, text: str, origin: str) ->
     return {"v": VERSION, "conversation_id": conversation_id, "turn_id": turn_id, "text": text, "origin": origin}
 
 
+def compact_conversation(
+    *, conversation_id: str, turn_id: str, through_turn_id: str, previous_compaction_id: str | None, tokens_at_trigger: int,
+    summary: str, settings: dict[str, Any],
+) -> dict[str, Any]:  # fmt: skip
+    """Write a summary of a conversation's turns up to and including ``through_turn_id``.
+
+    ``turn_id`` is the turn whose end asked for it; the job's ID and its
+    record are derived from it. ``previous_compaction_id`` is the summary
+    that turn was sent, which the new one starts from and replaces, or
+    ``None``. ``summary`` names the fields and instructions to use, as an
+    agent registered them. ``settings`` are the limits that led to the job,
+    saved with it so its record says what was in force when it was asked for.
+    """
+    return {
+        "v": VERSION, "conversation_id": conversation_id, "turn_id": turn_id, "through_turn_id": through_turn_id,
+        "previous_compaction_id": previous_compaction_id, "tokens_at_trigger": tokens_at_trigger, "summary": summary,
+        "settings": settings,
+    }  # fmt: skip
+
+
 def request_payment(
     *, request_id: str, customer_id: str, bill_id: str, conversation_id: str | None, ttl_seconds: float
 ) -> dict[str, Any]:

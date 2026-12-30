@@ -95,6 +95,26 @@ class Settings:
     # For estimating what replacing would free: a provider counts tokens for a whole call, not for one result.
     # Measured on recorded conversations with Claude Haiku 5.5, whose tool results are dense with IDs and numbers.
     elision_characters_per_token: float = 2.1
+    # Compaction: once a conversation is very long, its older turns are sent to the model as one summary, written by a
+    # job a turn's end asks for. See context/compaction.py. The limits depend on the model, as elision's do: a map from
+    # the model's name to its numbers, with a "default" entry. trigger_tokens: a summary is asked for when a turn ends
+    # with the conversation at this size. handoff_tokens: a turn that starts at this size is handed to a person and the
+    # model is not called; it is under the 1,000,000 tokens the models in use can be sent.
+    compaction_limits: str = '{"default": {"trigger_tokens": 300000, "handoff_tokens": 900000}}'
+    # The most recent turns, which are sent whole. A summary covers the turns before them.
+    compaction_keep_recent_turns: int = 10
+    # The model that writes a summary: a "provider:model" string. Empty: the agent's own model.
+    compaction_model: str = ""
+    # The most a summarising call may write, in tokens. On a model that reasons before it answers, the reasoning counts.
+    compaction_max_summary_tokens: int = 8000
+    # One attempt at the summarising call may take this long. It reads far more than a turn's call does.
+    compaction_timeout_seconds: float = 120.0
+    # Times the summarising model is asked again because its answer did not fit the summary's fields.
+    compaction_answer_retries: int = 2
+    # Summaries being written at once, across all workers.
+    compactions_concurrency: int = 5
+    # A summary job that was running when its worker died is carried on this many times, then left for a person.
+    compaction_max_recovery_attempts: int = 5
 
     # Times a reply may be sent back to the model because its references did not check out.
     reply_max_retries: int = 2

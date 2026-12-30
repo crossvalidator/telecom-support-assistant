@@ -179,49 +179,83 @@ CREATE TABLE IF NOT EXISTS support.handoffs (
 );
 CREATE INDEX IF NOT EXISTS turns_by_conversation ON support.turns (conversation_id, created_at);
 
--- A long conversation is not sent to the model whole: old tool results are sent as short markers. The saved
--- messages are never changed. These two tables record what is sent differently, and both are only added to.
+-- A long conversation is not sent to the model whole. Old tool results are sent as short markers (elision), and
+-- once it is very long its older turns are sent as one summary (compaction). The saved messages are never changed.
+-- These two tables record what is sent differently, and both are only added to.
 --
--- One row each time the start of a turn found the conversation over its size limit, whatever was decided.
+-- One row each time something was decided about a conversation's size:
+--   elision:    the start of a turn found the conversation over its size limit, whatever was decided then;
+--   compaction: a job that was to summarise the older turns ended, with a summary or without one.
 CREATE TABLE IF NOT EXISTS support.context_decisions (
-    -- Derived from the turn's ID, so a step that runs twice writes one row.
+    -- Derived from the turn's ID and the kind, so a step that runs twice writes one row. A compaction's is also
+    -- the ID of the job that wrote the summary.
     decision_id       uuid PRIMARY KEY,
     conversation_id   uuid NOT NULL REFERENCES support.conversations,
-    -- 1 for the conversation's first decision, 2 for its second, and so on.
+    -- 1 for the conversation's first decision, 2 for its second, and so on, whatever their kind.
     number            integer NOT NULL CHECK (number > 0),
-    -- The turn whose start made the decision. The model saw its effect from this turn on.
-    turn_id           uuid NOT NULL UNIQUE REFERENCES support.turns,
+    -- elision: the turn whose start made the decision; the model saw its effect from this turn on.
+    -- compaction: the turn whose end asked for the summary. Which turns were sent it is on their own rows.
+    turn_id           uuid NOT NULL REFERENCES support.turns,
     -- The provider's count of the conversation's size, in tokens.
     tokens_at_trigger integer NOT NULL,
-    outcome           text NOT NULL CHECK (outcome IN ('elided', 'not_worthwhile', 'nothing_to_remove')),
-    -- An estimate. 0 when nothing was replaced.
-    tokens_freed      integer NOT NULL,
+    outcome           text NOT NULL,
+    -- elision: an estimate, 0 when nothing was replaced. compaction: not estimated.
+    tokens_freed      integer,
     -- The limits and settings the decision was taken with.
     settings          jsonb NOT NULL,
     created_at        timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (conversation_id, number)
+    kind              text NOT NULL DEFAULT 'elision' CHECK (kind IN ('elision', 'compaction')),
+    -- Why a compaction failed. Null for every other outcome.
+    reason            text,
+    UNIQUE (conversation_id, number),
+    CONSTRAINT context_decisions_outcome_known
+        CHECK (outcome IN ('elided', 'not_worthwhile', 'nothing_to_remove', 'compacted', 'failed'))
 );
 
--- One row per tool result that is sent as a marker.
+-- One row per tool result that is sent as a marker, and one per summary.
 CREATE TABLE IF NOT EXISTS support.context_replacements (
     -- Derived from the decision and the target.
     replacement_id      uuid PRIMARY KEY,
     decision_id         uuid NOT NULL REFERENCES support.context_decisions,
     conversation_id     uuid NOT NULL REFERENCES support.conversations,
-    -- 'elision': a tool result sent as a marker. It is the only kind so far.
+    -- 'elision': a tool result sent as a marker. 'compaction': every turn up to one turn, sent as a summary.
     kind                text NOT NULL,
-    -- The result that is replaced: a tool call ID is only known to be unique within its turn.
+    -- elision: the turn of the result that is replaced. compaction: the last turn the summary covers.
     target_turn_id      uuid NOT NULL REFERENCES support.turns,
-    target_tool_call_id text NOT NULL,
-    tool                text NOT NULL,
-    -- The exact marker the model is given. Saved, so a later change to a tool's rule does not change it.
+    -- The result that is replaced: a tool call ID is only known to be unique within its turn. Null for a summary.
+    target_tool_call_id text,
+    tool                text,
+    -- elision: the exact marker the model is given. Saved, so a later change to a tool's rule does not change it.
+    -- compaction: the summary, in the agent's schema.
     replaced_with       jsonb NOT NULL,
+    -- The version of the tool's rule, or of the summary's schema.
     rule_version        integer NOT NULL,
     characters_before   integer NOT NULL,
     characters_after    integer NOT NULL,
     -- A result is replaced once.
     UNIQUE (conversation_id, target_turn_id, target_tool_call_id)
 );
+
+-- A database made before compaction has the tables in their first shape. This file has no migration tool, so each
+-- change is written to be safe to run again.
+ALTER TABLE support.context_decisions ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'elision' CHECK (kind IN ('elision', 'compaction'));
+ALTER TABLE support.context_decisions ADD COLUMN IF NOT EXISTS reason text;
+ALTER TABLE support.context_decisions ALTER COLUMN tokens_freed DROP NOT NULL;
+-- One turn may take an elision decision at its start and ask for a summary at its end.
+ALTER TABLE support.context_decisions DROP CONSTRAINT IF EXISTS context_decisions_turn_id_key;
+CREATE UNIQUE INDEX IF NOT EXISTS context_decisions_one_of_a_kind_per_turn ON support.context_decisions (turn_id, kind);
+ALTER TABLE support.context_decisions DROP CONSTRAINT IF EXISTS context_decisions_outcome_check;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'context_decisions_outcome_known') THEN
+        ALTER TABLE support.context_decisions ADD CONSTRAINT context_decisions_outcome_known
+            CHECK (outcome IN ('elided', 'not_worthwhile', 'nothing_to_remove', 'compacted', 'failed'));
+    END IF;
+END $$;
+ALTER TABLE support.context_replacements ALTER COLUMN target_tool_call_id DROP NOT NULL;
+ALTER TABLE support.context_replacements ALTER COLUMN tool DROP NOT NULL;
+-- The summary a turn was sent in place of its older turns: the decision that wrote it. Null if it was sent none.
+-- Set when the turn begins. A summary becomes ready in the background, so this cannot be worked out afterwards.
+ALTER TABLE support.turns ADD COLUMN IF NOT EXISTS compaction_id uuid REFERENCES support.context_decisions;
 
 CREATE TABLE IF NOT EXISTS support.documents (
     document_id  text PRIMARY KEY,

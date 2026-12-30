@@ -14,7 +14,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from ..config import SCRIPTED_MODEL, settings
+from ..context import compacting
 from ..context.compaction import Summary
+from . import fake_model
 
 # The name this agent's summaries are registered and queued under.
 NAME = "support_agent"
@@ -83,3 +86,14 @@ Your summary replaces that one.
 """
 
 SUMMARY = Summary(version=VERSION, schema=ConversationSummary, instructions=INSTRUCTIONS)
+
+
+def summarising_model() -> tuple[object, str]:
+    """The model that writes this agent's summaries, and its name: the one in COMPACTION_MODEL, or the agent's own."""
+    name = settings.compaction_model or settings.model_agent
+    return (fake_model.build_summariser(), SCRIPTED_MODEL) if name == "fake" else (name, name)
+
+
+# Loading this module makes the summary available to the job that writes one: see context/compacting.py.
+_model, _model_name = summarising_model()
+compacting.register(NAME, SUMMARY, model=_model, model_name=_model_name)

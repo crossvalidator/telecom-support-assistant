@@ -15,6 +15,9 @@ from .config import Settings
 PAYMENTS_QUEUE = "payments"
 # Agent turns. Partitioned by conversation with a limit of one, so a conversation runs one turn at a time.
 TURNS_QUEUE = "turns"
+# Summaries of long conversations. Not partitioned: a job is queued with its conversation as its deduplication ID,
+# which gives one unfinished job per conversation, and DBOS does not allow that on a partitioned queue.
+COMPACTIONS_QUEUE = "compactions"
 
 
 def _plain(value: Any) -> bool:
