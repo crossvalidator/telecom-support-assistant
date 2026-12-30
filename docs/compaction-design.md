@@ -161,17 +161,16 @@ summary, then the turns after K. Elision then decides on that.
 Elision's measure is the provider's count from the last model call. That call
 was sent the same conversation, so the count is exact, on every turn but one:
 the first turn sent a new summary. There the last call was sent something much
-larger.
+larger, and the count says nothing about what is about to be sent.
 
-- **The last model call's turn was sent the same summary as this turn:** the
-  provider's count is used, as today.
-- **It was not:** the size is estimated from the length of what is about to
-  be sent, with the characters-per-token setting elision already has.
+- **This turn is sent the same summary as the turn before it,** or neither
+  has one: the provider's count is used, as today.
+- **This turn is sent a new summary:** no size check is made on this turn.
+  The conversation has just been shortened. Neither elision nor the hard
+  limit is considered.
 
-The estimate is rough and errs high, because ordinary text has more
-characters per token than tool results do. That is acceptable: a summary and
-10 turns is around 15,000 tokens against a trigger of 90,000. The turn's first
-model call reports the true size, and the next turn uses it.
+The turn's first model call reports the true size, and the next turn checks
+against it.
 
 ### The hard limit
 
@@ -312,7 +311,7 @@ class Limits:
     handoff_tokens: int
 
 class Compaction:
-    def __init__(self, *, limits: Limits, keep_recent_turns: int, characters_per_token: float): ...
+    def __init__(self, *, limits: Limits, keep_recent_turns: int): ...
 
     def plan(self, turns, current, size) -> dict | None:
         """What to queue at the end of a turn: K and the size. None if nothing should be queued."""
@@ -324,12 +323,9 @@ class Compaction:
     @staticmethod
     def transcript(turns, replacements, previous) -> str:
         """What the summariser reads: the previous summary and the turns up to K, as text."""
-
-    def estimate(self, messages) -> int:
-        """A size in tokens from length, for the one turn that has no provider count."""
 ```
 
-All four are plain code over data, like the elision service.
+All three are plain code over data, like the elision service.
 
 `plan` returns `None` when the size is under the limit, when fewer turns
 exist than are kept, or when K is not after the turn the current summary
@@ -378,7 +374,7 @@ code queues with is registered.
 | `config.py` | The settings. |
 | `conversations.begin_turn()` | Takes the summary's ID and saves it in the update that moves the turn from queued to running. |
 | `conversations.history()` | Also returns each turn's `compaction_id`. |
-| `agent/turn.py`, `begin_turn` step | Reads the newest finished summary, begins the turn with it, reads the turn's row back and uses the summary named there. Builds the kept turns, picks the size (the provider's count or the estimate), checks the hard limit, then runs elision on the kept turns. Returns the summary with the history and the replacements. |
+| `agent/turn.py`, `begin_turn` step | Reads the newest finished summary, begins the turn with it, reads the turn's row back and uses the summary named there. Builds the kept turns. If the turn before was sent the same summary, takes the size from the provider's count, checks the hard limit and runs elision on the kept turns; if this summary is new, does neither. Returns the summary with the history and the replacements. |
 | `agent/turn.py`, `_run` | Sends the summary message, then the kept turns. References are still checked against the whole saved conversation. |
 | `agent/turn.py`, new step `consider_compaction` | Runs after `finish_turn`. Applies the two rules, queues the job, treats DBOS's refusal as nothing to do. Inside a `try`. |
 | `agent/turn.py`, hard limit | `begin_turn` returns `too_long`; the workflow records the handoff with the existing step and ends the turn with the transfer message. |
@@ -395,8 +391,7 @@ Service, with no database:
 - under the limit, too few turns, and nothing new to summarise: no plan;
 - over the limit: K is the turn before the kept ones;
 - `view` with no summary returns every turn; with one, the summary message and only the turns after K;
-- the transcript shows a replaced result as its marker and starts with the previous summary;
-- the estimate of a known text.
+- the transcript shows a replaced result as its marker and starts with the previous summary.
 
 Tables:
 
@@ -410,7 +405,7 @@ Through the worker, on the scripted model, with low limits for the test only:
 - a turn that starts while the job is unfinished is sent the whole conversation, and its end queues no second job;
 - a job that finishes during a turn: that turn's end queues nothing;
 - the failure case: the summariser fails, a `failed` row is written, the turns carry on, and the next turn's end queues a new job;
-- the first turn on a new summary takes its size from the estimate, and the next from the provider's count;
+- the first turn on a new summary takes no elision decision, and the next decides on the provider's count;
 - a second compaction's summariser is sent the first summary;
 - a reply citing a section from a summarised turn is accepted and gets its link;
 - a workflow re-run after `begin_turn` sends the same messages;
@@ -448,8 +443,6 @@ and approval first.
   Haiku run: in particular whether it asks an identified customer to identify
   again.
 - **A summary of a summary** loses detail each time. Not measured.
-- **The estimate's error on models other than Claude Haiku 5.5** is not
-  measured.
 
 ## Considered and not chosen
 

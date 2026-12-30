@@ -17,7 +17,7 @@ class Notes(BaseModel):
 
 
 def service(**changes):
-    values = {"limits": Limits(trigger_tokens=1000, handoff_tokens=5000), "keep_recent_turns": 2, "characters_per_token": 2.0}
+    values = {"limits": Limits(trigger_tokens=1000, handoff_tokens=5000), "keep_recent_turns": 2}
     return Compaction(**{**values, **changes})
 
 
@@ -159,16 +159,6 @@ def test_a_tool_error_and_a_reply_sent_back_are_in_the_transcript():
 def test_a_transcript_up_to_a_turn_that_is_not_there_is_refused():
     with pytest.raises(ValueError, match="t9"):
         Compaction.transcript(conversation(3), [], None, "t9")
-
-
-# ---------------------------------------------------------------- a size without a provider's count
-
-
-def test_the_estimate_counts_what_was_said_the_calls_and_the_results():
-    messages = turn("t1", "x" * 100, ("get_lines", {"rows": "y" * 80}))["messages"]
-    said, call, result, answer = 100, len('{"line": "555-0134"}'), len(json.dumps({"rows": "y" * 80})), len("hm") + len("answer to " + "x" * 100)
-    assert service().estimate(messages) == int((said + call + result + answer) / 2.0)
-    assert service().estimate([]) == 0
 
 
 # ---------------------------------------------------------------- an agent's schema

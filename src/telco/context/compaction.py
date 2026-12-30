@@ -92,10 +92,9 @@ def _text(content: Any) -> str:
 class Compaction:
     """One agent's compaction: its limits and how many recent turns stay whole."""
 
-    def __init__(self, *, limits: Limits, keep_recent_turns: int, characters_per_token: float) -> None:
+    def __init__(self, *, limits: Limits, keep_recent_turns: int) -> None:
         self.limits = limits
         self.keep_recent_turns = keep_recent_turns
-        self.characters_per_token = characters_per_token
 
     def settings(self) -> dict[str, Any]:
         """The numbers a compaction was planned with, to be saved beside it."""
@@ -171,24 +170,6 @@ class Compaction:
                 lines += [line for part in message.get("parts", []) if (line := _line(part)) is not None]
             lines.append("")
         return "\n".join(lines).rstrip() + "\n"
-
-    def estimate(self, messages: list[dict[str, Any]]) -> int:
-        """The size of these messages in tokens, estimated from their length.
-
-        For the one case with no provider's count to go by: the first turn
-        that is sent a new summary. It counts what was said, each tool call's
-        arguments and each tool result, and leaves out the instructions and
-        the tools' own descriptions. With a figure measured on tool results
-        it errs high for ordinary text, which has more characters per token.
-        """
-        length = 0
-        for message in messages:
-            for part in message.get("parts", []):
-                if part.get("part_kind") == "tool-call":
-                    length += len(_text(part.get("args") or ""))
-                elif part.get("content") is not None:
-                    length += len(_text(part["content"]))
-        return int(length / self.characters_per_token)
 
 
 def _line(part: dict[str, Any]) -> str | None:
