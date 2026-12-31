@@ -22,11 +22,17 @@ What is not built. The limitations these come from are listed in
 
 ## Long conversations
 
-- **A summary of older turns.** Old tool results are replaced by markers
-  today; the turns themselves are never cut. A conversation that stays over
-  its size limit after that carries on over it. A summary would be one more
-  kind of row in the same record, and must keep who the customer is and any
-  open payment request.
+- **An alert on failed summary jobs.** Each failure is a row on record and
+  a line in the log, and the next turn to end asks again. Nothing tells a
+  person that they are failing.
+- **Leaving out the oldest turns when no summary can be written.** A
+  conversation that reaches the hard limit is handed to a person, and each
+  such turn asks for a summary again. Sending only the newest turns would
+  let the assistant keep answering. It was left out because it is a third
+  way of shortening a conversation, for a case that needs summaries to fail
+  many times in a row. It would have to cut once and keep that cut, so that
+  the provider's cache is lost once and not on every turn. An agent with no
+  person to hand to would need it.
 - **The number of recent results kept, measured.** It is three, borrowed
   from Anthropic's default. `make eval-elision` counts how often a replaced
   result's tool is called again; running it with other values would say

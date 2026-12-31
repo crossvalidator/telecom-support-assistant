@@ -177,15 +177,23 @@ against it.
 A third number in the same map: 900,000 tokens by default, a choice set under
 the 1,000,000 window. A turn that starts at or over it does not call the
 model. It records a handoff to a person and replies with the fixed transfer
-message. Every later turn of that conversation ends the same way.
+message. Every later turn of that conversation ends the same way, until a
+summary is written.
 
 The turn ends as `stopped` with the reason `conversation_too_long`. The
-customer's message is saved with a note of what happened. No model answered,
-so nothing new is measured and the turn's end asks for no summary.
+customer's message is saved with a note of what happened.
 
-One way out remains: a summary job that was already on its way. When it
-finishes, the next turn is the first on a new summary, no size check is made,
-and the conversation carries on.
+Each such turn asks for a summary when it ends, as any turn over the first
+limit does. No model answered, so it has no count of its own; the size that
+stopped it is used. When a summary job finishes, the next turn is the first
+on a new summary, no size check is made, and the conversation carries on.
+
+Leaving out the oldest turns, so that the model could still answer, was
+considered and not built. It would be a third way of shortening a
+conversation, beside elision and summaries, for a case that needs summaries
+to fail many times in a row. That is a fault for an engineer to find from
+the failed jobs on record, and until then the customer reaches a person. It
+is listed in [future-work.md](future-work.md).
 
 The limit is not checked on the first turn sent a new summary, as elision is
 not. A turn started by code, such as the one that reports a payment's
@@ -401,7 +409,7 @@ code queues with is registered.
 | `conversations.history()` | Also returns each turn's `compaction_id`. |
 | `agent/turn.py`, `begin_turn` step | Reads the newest finished summary, begins the turn with it, reads the turn's row back and uses the summary named there. Builds the kept turns. If the turn before was sent the same summary, takes the size from the provider's count, checks the hard limit and runs elision on the kept turns; if this summary is new, does neither. Returns the summary with the history and the replacements. |
 | `agent/turn.py`, `_run` | Sends the summary message, then the kept turns. References are still checked against the whole saved conversation. |
-| `agent/turn.py`, new step `consider_compaction` | Runs after `finish_turn`. Applies the two rules and returns the job to queue, or why none is wanted. It uses the provider's count only if it comes from the turn that just ended: a turn that made no model call measured nothing. |
+| `agent/turn.py`, new step `consider_compaction` | Runs after `finish_turn`. Applies the two rules and returns the job to queue, or why none is wanted. It uses the provider's count only if it comes from the turn that just ended: a turn that made no model call measured nothing. The exception is a turn handed off as too long, which passes the size that stopped it. |
 | `agent/turn.py`, `ask_for_summary` | Calls that step, then queues the job from the workflow itself, not from a step. DBOS then saves the outcome of queueing, a refusal included, so a workflow that is run again does not queue a second time. A refusal is treated as nothing to do. All of it is inside a `try`. |
 | `agent/turn.py`, hard limit | `begin_turn` returns `too_long`; the workflow records the handoff with the existing step and ends the turn with the transfer message. `cli.py` shows that message and a note instead of "please try again". |
 | `context/elision.py` | A new `measured()` returns the count and which turn it came from, so the caller can compare summaries. `tokens()` is the count alone, as before. |

@@ -163,17 +163,17 @@ async def begin_turn(job: dict[str, Any]) -> dict[str, Any]:
     size, counted = measured(history)
     sent_then = next((turn["compaction_id"] for turn in history if turn["turn_id"] == counted), None)
     await events.from_step(conversation_id, "turn_start", {"turn_id": turn_id, "origin": job["origin"], "text": job["text"]})
+    sent = {key: summary[key] for key in ("decision_id", "through_turn_id", "summary")} if summary else None
     if counted is not None and sent_then != (summary["decision_id"] if summary else None):
         log.info("first turn on a new summary: no size check", extra={"compaction_id": summary["decision_id"] if summary else None})
         replaced = await replacements.of(conversation_id)
     elif compaction.too_long(size):
         # Summaries have not kept the conversation small enough to send. No model is called: see ``_hand_off``.
         log.error("conversation too long for a turn", extra={"tokens": size, "handoff_tokens": compaction.limits.handoff_tokens})
-        return {"outcome": "too_long", "tokens": size}
+        return {"outcome": "too_long", "tokens": size, "compaction": sent}
     else:
         replaced = await shorten(conversation_id, turn_id, recent, size)
 
-    sent = {key: summary[key] for key in ("decision_id", "through_turn_id", "summary")} if summary else None
     return {"outcome": "started", "history": history, "replacements": replaced, "compaction": sent}
 
 
@@ -250,7 +250,7 @@ async def finish_turn(job: dict[str, Any], ended: dict[str, Any], messages: list
 
 
 @DBOS.step(name="consider_compaction")
-async def consider_compaction(job: dict[str, Any], sent: dict[str, Any] | None) -> dict[str, Any]:
+async def consider_compaction(job: dict[str, Any], sent: dict[str, Any] | None, too_long: int | None = None) -> dict[str, Any]:
     """Whether the turn that just ended leaves the conversation long enough to ask for a summary, and the job if so.
 
     ``sent`` is the summary this turn was sent, or ``None``. The result is
@@ -259,6 +259,11 @@ async def consider_compaction(job: dict[str, Any], sent: dict[str, Any] | None) 
     The size is the provider's count from this turn's own last model call. A
     turn that made no model call measured nothing, and asks for nothing.
 
+    The one exception is a turn that was handed to a person because the
+    conversation was too long to send. ``too_long`` is then the size that
+    stopped it, and that size is used: a summary is what would let the
+    conversation carry on, so each such turn asks for one.
+
     Nothing is asked for either when a newer summary than ``sent`` has been
     finished: that one was written while this turn ran, no turn has been sent
     it yet, and the size just measured is of the conversation without it.
@@ -266,7 +271,9 @@ async def consider_compaction(job: dict[str, Any], sent: dict[str, Any] | None) 
     conversation_id, turn_id = job["conversation_id"], job["turn_id"]
     history = await conversations.history(conversation_id)
     size, counted = measured(history)
-    if counted != turn_id:
+    if too_long is not None:
+        size = too_long
+    elif counted != turn_id:
         return {"outcome": "nothing", "why": "no_model_call_in_this_turn"}
     plan = compaction.plan(history, sent, size)
     if plan is None:
@@ -284,7 +291,7 @@ async def consider_compaction(job: dict[str, Any], sent: dict[str, Any] | None) 
     }  # fmt: skip
 
 
-async def ask_for_summary(job: dict[str, Any], sent: dict[str, Any] | None) -> None:
+async def ask_for_summary(job: dict[str, Any], sent: dict[str, Any] | None, too_long: int | None = None) -> None:
     """After a turn has ended: put a summary job on its queue if the conversation has grown long enough.
 
     The customer already has the reply, and no turn waits for the job. One
@@ -296,7 +303,7 @@ async def ask_for_summary(job: dict[str, Any], sent: dict[str, Any] | None) -> N
     is logged, and the next turn to end asks again.
     """
     try:
-        considered = await consider_compaction(job, sent)
+        considered = await consider_compaction(job, sent, too_long)
         if considered["outcome"] != "wanted":
             return
         wanted = considered["job"]
@@ -698,7 +705,9 @@ async def agent_turn(job: dict[str, Any]) -> dict[str, Any]:
         try:
             started = await begin_turn(job)
             if started["outcome"] == "too_long":
-                return await _hand_off(job)
+                ended = await _hand_off(job)
+                await ask_for_summary(job, started.get("compaction"), started["tokens"])
+                return ended
             if started["outcome"] != "started":
                 return started  # the turn does not exist or has already ended; nothing to do
             ended = await _run(job, started)
@@ -713,8 +722,9 @@ async def _hand_off(job: dict[str, Any]) -> dict[str, Any]:
 
     The customer's message is saved, with a note of what happened. No model
     answered, so the conversation's size is still the one that led here, and
-    every later turn ends the same way, unless a summary that was on its way
-    is finished: the next turn is then sent that summary and runs as usual.
+    every later turn ends the same way until a summary is finished: the next
+    turn is then sent that summary and runs as usual. The workflow asks for
+    one after each such turn.
     """
     await record_transfer(job["conversation_id"], job["turn_id"], TOO_LONG)
     ended = {
