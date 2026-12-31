@@ -19,6 +19,14 @@ model = "anthropic:claude-haiku-5-5"
 allowed_drop = 0.0
 passed = [10, 10]
 
+[scenarios_compacted]  # the long scenarios, summarised
+run = "20261231-153141-18498a"
+commit = "2e74933"
+accepted = "2026-12-31"
+model = "anthropic:claude-haiku-5-5"
+allowed_drop = 0.0
+passed = [10, 10]
+
 [retrieval]  # the search, asked directly
 run = "20261226-174531-f08936"
 commit = "b789f4d-dirty"
@@ -45,3 +53,12 @@ model = "anthropic:claude-haiku-5-5"
 judge = "anthropic:claude-sonnet-5-5"
 allowed_drop = 0.05
 rules_kept = [484, 490]
+
+[judged_scenarios_compacted]  # the long scenarios' rules, summarised, judged
+run = "20261231-153141-18498a"
+commit = "2e74933"
+accepted = "2026-12-31"
+model = "anthropic:claude-haiku-5-5"
+judge = "anthropic:claude-sonnet-5-5"
+allowed_drop = 0.05
+rules_kept = [55, 55]

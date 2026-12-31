@@ -131,8 +131,9 @@ the policy does not cover it.
   its own checks, following the payment pattern.
 - **Model choice and quality.** Repeated, scored evals, and a comparison of
   models by cost per successful conversation.
-- **Long conversations.** An alert on failed summary jobs, and a run of the
-  summaries on a real model.
+- **Long conversations.** An alert on failed summary jobs, and a run of a
+  conversation at the real size limit: the summaries were checked on a real
+  model with low limits only.
 
 The full design, including the payment state machine and each failure case,
 is in [detailed-design.md](docs/detailed-design.md). What is not built is

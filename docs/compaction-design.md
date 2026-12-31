@@ -480,10 +480,12 @@ and approval first.
 
 ## Open points
 
-- **Whether a model keeps working well from a summary** is unknown until the
-  Haiku run: in particular whether it asks an identified customer to identify
-  again.
-- **A summary of a summary** loses detail each time. Not measured.
+- **Whether a model keeps working well from a summary** was checked on
+  Claude Haiku 5.5 with low limits: ten conversations, forty-five summaries,
+  every check passed and the judge found every rule kept, including not
+  asking again for what the customer already gave.
+- **A summary of a summary** loses detail each time. Not measured, and a
+  conversation at the real limit of 300,000 tokens has not been played.
 
 ## Considered and not chosen
 

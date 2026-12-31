@@ -665,10 +665,17 @@ failed jobs on record.
 - **`make eval-compaction` on the scripted model:** both long scenarios
   passed, with sixteen summaries written over twenty-one turns and none
   failed.
-- **Not checked: a real model.** Whether a model keeps working well from a
-  summary, and in particular whether it asks an identified customer to
-  identify again, is unknown until that run. Nor is a summary of a summary
-  measured, which loses detail each time.
+- **`make eval-compaction n=5` on Claude Haiku 5.5,** with summaries from
+  8,000 tokens and two recent turns kept: all ten conversations passed,
+  forty-five summaries were written and no job failed, and 57 of 105 turns
+  were sent a summary. The judge, Claude Sonnet 5.5, found every rule kept
+  in every conversation, 55 of 55, including the rule that the assistant
+  does not forget or contradict what was established earlier. This run is
+  the baseline for the summarised run.
+- **Not measured:** how much detail is lost when a summary is written from
+  an earlier summary. The Haiku conversations each had several summaries in
+  a row and kept every rule, but they are about ten messages long. A
+  conversation at the real limit of 300,000 tokens has not been played.
 
 ## The eval
 
