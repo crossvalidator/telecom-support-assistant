@@ -452,10 +452,17 @@ worker, as `make eval-elision` does. In this mode the runner waits, after each
 turn, for that turn's job to end, so the next turn is sent the summary and a
 run can be repeated.
 
-- A code check: a later turn was sent a summary.
+- A code check: a later turn was sent a summary and completed.
 - A judge rule: the assistant does not contradict or forget what was
-  established earlier in the conversation.
-- Its own baseline, as the shortened scenarios have.
+  established earlier in the conversation. The two long scenarios list it,
+  so it is judged in every run of them, with or without a summary.
+- Its own baseline, as the shortened scenarios have, and one more for its
+  judged rules. The shortened scenarios' judged rules get one as well; they
+  had none.
+
+The wait reads DBOS: the turn's workflow, then the job under the ID derived
+from the turn. A job is queued after the turn's end is published, so nothing
+the API says can tell the eval that one is coming.
 
 A run on Claude Haiku 5.5 with the judge is paid and needs a cost estimate
 and approval first.

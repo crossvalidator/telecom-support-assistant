@@ -71,6 +71,7 @@ the policy does not cover it.
 | **The customer is stored on the conversation**, and no tool takes a customer argument | The model cannot be talked into reading another customer's data | A customer cannot switch accounts within one conversation |
 | **Tools run one at a time** | A replay after a crash sees the same order of steps | Some speed when a model asks for two lookups at once |
 | **Old tool results are replaced by markers** in what the model is sent, once a conversation reaches a size limit; the saved conversation stays whole | A long conversation costs less and stays under the point where a model's price rises; what the model saw at any turn can be rebuilt | The model must call a tool again for data it had; the provider rebuilds its cache each time results are replaced |
+| **Older turns are sent as a summary** once a conversation is much longer still. A background job writes it at the end of a turn, in fields the agent supplies; no turn waits for it | A conversation can go on past what a model can read, and the customer never waits for a summary | The assistant works from a summary of the early part, not its words; a model call per summary |
 | **Tests use a scripted model** | Free, repeatable tests of the code around the model | They say nothing about a real model's judgement or timing |
 | **Search merges full-text and embeddings**, with a small local embedding model ([bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5), 33 million parameters) | Finds exact terms and paraphrases; no key or network needed | A larger embedding model may rank better; not yet compared |
 | **A small local reranker orders the merged candidates** ([ms-marco-MiniLM-L-6-v2](https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2), 80 MB) | The section that answers is returned more often, and much more often first | About 0.4 seconds of CPU on every search; search falls back to the merged order if it fails |
@@ -110,9 +111,10 @@ the policy does not cover it.
 - **A troubleshooting reply may omit its source.** The agent is asked to cite
   the manual sections it uses, and a reference to a section the search did
   not return is refused. Nothing forces a reference to be given.
-- **A long conversation is shortened only by replacing old tool results**
-  with short markers, in what the model is sent. Older turns are not
-  summarised, so a very long conversation can stay over its size limit.
+- **Summaries of older turns have run only on the scripted model.** How well
+  a real model carries on from one is not measured.
+- **A conversation whose summaries keep failing is handed to a person** once
+  it is too long to send. Nothing alerts anyone that the jobs are failing.
 - **Not load tested.**
 - **Traces and events hold what the customer said.** A production version
   would redact them.
@@ -129,8 +131,8 @@ the policy does not cover it.
   its own checks, following the payment pattern.
 - **Model choice and quality.** Repeated, scored evals, and a comparison of
   models by cost per successful conversation.
-- **Long conversations.** A summary of older turns, recorded in the same
-  tables as the tool results that are replaced today.
+- **Long conversations.** An alert on failed summary jobs, and a run of the
+  summaries on a real model.
 
 The full design, including the payment state machine and each failure case,
 is in [detailed-design.md](docs/detailed-design.md). What is not built is

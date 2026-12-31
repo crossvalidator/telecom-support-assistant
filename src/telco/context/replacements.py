@@ -113,6 +113,7 @@ async def view(conversation_id: str) -> list[dict[str, Any]]:
     replaced = await of(conversation_id)
     return [
         {
+            "decision_id": decision["decision_id"],
             "number": decision["number"], "kind": decision["kind"], "turn_id": decision["turn_id"], "outcome": decision["outcome"],
             "reason": decision["reason"],
             "tokens_at_trigger": decision["tokens_at_trigger"], "tokens_freed": decision["tokens_freed"],

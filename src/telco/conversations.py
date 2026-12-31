@@ -224,6 +224,8 @@ def public_turn(row: dict[str, Any]) -> dict[str, Any]:
         "reply": row["reply"],
         "references": row["reply_references"] or [],
         "model": row["model"],
+        # The decision that wrote the summary this turn was sent in place of its older turns, or None.
+        "compaction_id": str(row["compaction_id"]) if row.get("compaction_id") else None,
         "usage": row["usage"],
         "created_at": row["created_at"].isoformat(),
         "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None,

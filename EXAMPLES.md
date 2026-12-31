@@ -121,7 +121,7 @@ docker compose --profile test run --rm tests pytest -q -k test_approving_twice_c
 make test
 ```
 
-229 tests, about five minutes, inside Docker. They start the provider, the
+286 tests, about eight minutes, inside Docker. They start the provider, the
 worker and the API as real processes, so a test can kill the worker and check
 what a restart does.
 
@@ -132,7 +132,7 @@ what a restart does.
 | `tests/failure` | The worker killed mid-charge and mid-turn, interrupts, work sent while the worker is down |
 | `tests/api` | Posting a message twice, the event stream resuming, bad requests |
 | `tests/knowledge` | Splitting the support manual into sections, links, search |
-| `tests/context` | A long conversation: which tool results are replaced by markers, the record of it, and what the model is sent |
+| `tests/context` | A long conversation: which tool results are replaced by markers, when its older turns are sent as a summary, the record of both, what the model is sent, and the handoff when it is too long to send |
 | `tests/evals` | Every scenario passes its checks on the scripted model; a scenario that goes wrong is reported as failed or as not completed; the retrieval eval's questions name real sections |
 | `tests/provider`, `tests/seed`, `tests/unit` | The mock provider, the data import, small pieces |
 
@@ -170,6 +170,35 @@ make eval-report run=<id> than=<earlier id>    # two runs side by side
 
 The scenarios, their checks and the rules a judge is asked about are in
 `src/telco/scenarios.py`.
+
+### A long conversation, summarised
+
+Past 300,000 tokens the older turns of a conversation are sent to the model
+as a summary, written by a background job. No scenario comes near that. To
+see it:
+
+```
+make eval-compaction          # the two long scenarios, once each
+make eval-compaction n=10     # ten times each
+```
+
+- **It restarts the worker with low limits,** so a summary is asked for
+  after a few messages and the two most recent turns are sent whole, and
+  restarts it with the usual limits when done.
+- **It waits for each summary** before the customer's next message, so every
+  run is sent the same things.
+- **It adds one check:** a later turn was sent a summary and completed.
+- **The report says how many were written:**
+
+```
+Summaries of older turns: 16 written, 0 jobs failed; 16 of 21 turns were sent one
+```
+
+That is the scripted model, with a lower limit than the command's own
+(`COMPACTION_EVAL_LIMITS`, `COMPACTION_EVAL_KEEP_TURNS`), which is set for a
+real model. `make show what=conversation id=<id>` prints each summary as the
+model wrote it, each job that failed and why, and which turns were sent
+which summary.
 
 ### A long conversation, shortened
 

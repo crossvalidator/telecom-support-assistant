@@ -1,6 +1,6 @@
 """Run the eval, or report on a run.
 
-    python -m telco.evals.run [--repeats N] [--scenario NAME ...] [--run ID] [--shortened]
+    python -m telco.evals.run [--repeats N] [--scenario NAME ...] [--run ID] [--shortened | --compacted]
     python -m telco.evals.run report RUN [EARLIER_RUN]
 
 A run plays every scenario ``N`` times against the running system, whatever
@@ -25,6 +25,15 @@ It exits with an error if any scenario did not pass, or if it is below them.
 eval-elision` starts one): it plays the long scenarios, which then have old
 tool results sent to the model as markers, and adds a check that this
 happened. Such a run has a baseline of its own.
+
+``--compacted`` is for a worker running with low limits for summaries (`make
+eval-compaction` starts one): it plays the same long scenarios, which then
+have their older turns sent to the model as a summary, and adds a check that
+a turn was sent one. A summary is written by a job no turn waits for, so in
+this mode the eval waits, after each turn, for the job that turn's end asked
+for. The next turn is then sent the summary, and two runs are sent the same
+things. That is the one place the eval reads DBOS; everything else it knows
+comes from the API. It too has a baseline of its own.
 """
 
 from __future__ import annotations
@@ -45,6 +54,8 @@ import httpx
 
 from .. import db, seed
 from ..config import settings
+from ..context import summaries
+from ..control import Control
 from ..scenarios import SCENARIOS, SHORTENED, Scenario, play
 from . import baseline
 from . import checks as c
@@ -85,13 +96,32 @@ async def reset() -> None:
         (await provider.post("/admin/reset")).raise_for_status()
 
 
-async def play_once(api: httpx.AsyncClient, run: str, name: str, scenario: Scenario, repeat: int, shortened: bool = False) -> dict[str, Any]:
+def after_its_summary(control: Control) -> Any:
+    """What to wait for after each turn of a run that is to be sent summaries: the job the turn's end asked for, if any."""
+
+    async def wait(turn_id: str) -> None:
+        try:
+            await control.result(turn_id)  # the turn's workflow has ended, so a summary was asked for or was not
+            job = summaries.decision_id(turn_id)
+            if await control.dbos.list_workflows_async(workflow_ids=[job], load_input=False, load_output=False):
+                await control.result(job)
+        except Exception:  # a turn or a job that ended in an error is on record as that; the scenario is played on
+            return
+
+    return wait
+
+
+async def play_once(
+    api: httpx.AsyncClient, run: str, name: str, scenario: Scenario, repeat: int, shortened: bool = False, compacted: Control | None = None
+) -> dict[str, Any]:  # fmt: skip
     """Play one scenario and check it. Never raises: whatever went wrong is in the record.
 
     ``shortened``: the worker is running with low size limits, and the scenario must have had tool results replaced.
+    ``compacted``: it is running with low limits for summaries, and a turn must have been sent one. The value is
+    what the eval reads DBOS with, to wait for each summary job.
     """
     started, clock = datetime.now(timezone.utc), time.monotonic()
-    player = Player(api, STEP_SECONDS)
+    player = Player(api, STEP_SECONDS, after_its_summary(compacted) if compacted else None)
     problem: str | None = None
     try:
         await player.start()
@@ -110,7 +140,7 @@ async def play_once(api: httpx.AsyncClient, run: str, name: str, scenario: Scena
     checks: list[dict[str, Any]] = []
     turns: list[dict[str, Any]] = played.turns if played else []
     if played:
-        for check in (*scenario.checks, *((c.results_replaced(),) if shortened else ())):
+        for check in (*scenario.checks, *((c.results_replaced(),) if shortened else ()), *((c.summary_sent(),) if compacted else ())):
             found = check.run(played)
             checks.append({"name": check.name, "passed": found is None, "found": found})
     broken = [f"{turn['status']}: {turn['reason']}" for turn in turns if turn["reason"] in NOT_THE_MODEL]
@@ -132,6 +162,7 @@ async def play_once(api: httpx.AsyncClient, run: str, name: str, scenario: Scena
         "scenario": name,
         "repeat": repeat,
         "shortened": shortened,
+        "compacted": compacted is not None,
         "commit": os.environ.get("EVAL_COMMIT") or None,
         "model": next((turn["model"] for turn in turns if turn["model"]), None),
         "started_at": started.isoformat(),
@@ -181,7 +212,31 @@ def shortening(records: list[dict[str, Any]]) -> dict[str, Any]:
     return {"decisions": outcomes, "tools": tools}
 
 
-async def run(run: str, names: list[str], repeats: int, api_url: str = settings.api_url, shortened: bool = False) -> list[dict[str, Any]]:
+def summarising(records: list[dict[str, Any]]) -> dict[str, int]:
+    """Summaries in these records: how many were written, how many jobs failed, and how many turns were sent one."""
+    decisions = [
+        decision for record in records for conversation in record.get("conversations", [])
+        for decision in conversation.get("context_decisions", []) if decision.get("kind") == "compaction"
+    ]  # fmt: skip
+    turns = [turn for record in records for conversation in record.get("conversations", []) for turn in conversation["turns"]]
+    return {
+        "written": sum(decision["outcome"] == "compacted" for decision in decisions),
+        "failed": sum(decision["outcome"] == "failed" for decision in decisions),
+        "turns_sent_one": sum(bool(turn.get("compaction_id")) for turn in turns),
+        "turns": len(turns),
+    }
+
+
+def mode(records: list[dict[str, Any]]) -> str:
+    """How a run was played: "" with the usual limits, or with low ones, "shortened" or "compacted"."""
+    if any(record.get("compacted") for record in records):
+        return "compacted"
+    return "shortened" if any(record.get("shortened") for record in records) else ""
+
+
+async def run(
+    run: str, names: list[str], repeats: int, api_url: str = settings.api_url, shortened: bool = False, compacted: bool = False
+) -> list[dict[str, Any]]:  # fmt: skip
     file = path_of(run)
     file.parent.mkdir(parents=True, exist_ok=True)
     done = {(record["scenario"], record["repeat"]) for record in read(run)} if file.exists() else set()
@@ -195,6 +250,7 @@ async def run(run: str, names: list[str], repeats: int, api_url: str = settings.
         print(f"  {record['scenario']} #{record['repeat']}: {mark}" + (f" ({record['problem']})" if record["problem"] else ""), flush=True)
 
     limit = asyncio.Semaphore(PARALLEL)
+    control = Control(settings) if compacted else None
     async with httpx.AsyncClient(base_url=api_url, timeout=30) as api:
         try:
             await api.get("/health")
@@ -203,7 +259,7 @@ async def run(run: str, names: list[str], repeats: int, api_url: str = settings.
 
         async def one(name: str, repeat: int) -> None:
             async with limit:
-                keep(await play_once(api, run, name, SCENARIOS[name], repeat, shortened))
+                keep(await play_once(api, run, name, SCENARIOS[name], repeat, shortened, control))
 
         try:
             for repeat in range(1, repeats + 1):
@@ -219,6 +275,8 @@ async def run(run: str, names: list[str], repeats: int, api_url: str = settings.
         finally:
             await reset()
             await db.close()
+            if control:
+                control.close()
     return read(run)
 
 
@@ -269,6 +327,10 @@ def report(records: list[dict[str, Any]], earlier: list[dict[str, Any]] | None =
         for tool, count in short["tools"].items():
             lines.append(f"  {tool}: {count['replaced']} results replaced, its tool called again afterwards for {count['called_again']}")
 
+    summed = summarising(records)
+    if summed["written"] or summed["failed"]:
+        lines += ["", f"Summaries of older turns: {summed['written']} written, {summed['failed']} jobs failed; {summed['turns_sent_one']} of {summed['turns']} turns were sent one"]
+
     wrong = [row for row in records if row["outcome"] != "passed"]
     if wrong:
         lines += ["", "What did not pass:"]
@@ -281,8 +343,8 @@ def report(records: list[dict[str, Any]], earlier: list[dict[str, Any]] | None =
 
 def against_the_baseline(records: list[dict[str, Any]]) -> tuple[str, bool]:
     played = {record["scenario"] for record in records}
-    if any(record.get("shortened") for record in records):
-        return baseline.compare("scenarios_shortened", records, complete=played == set(SHORTENED))
+    if mode(records):
+        return baseline.compare(f"scenarios_{mode(records)}", records, complete=played == set(SHORTENED))
     return baseline.compare("scenarios", records, complete=played == set(SCENARIOS))
 
 
@@ -303,11 +365,14 @@ def main() -> int:
     parser.add_argument("--scenario", action="append", choices=sorted(SCENARIOS), help="only this scenario; may be given more than once")
     parser.add_argument("--run", help="continue this run instead of starting a new one")
     parser.add_argument("--shortened", action="store_true", help="the worker runs with low size limits: play the long scenarios and check that tool results were replaced")
+    parser.add_argument("--compacted", action="store_true", help="the worker runs with low limits for summaries: play the long scenarios and check that a turn was sent one")
     args = parser.parse_args()
+    if args.shortened and args.compacted:
+        parser.error("--shortened and --compacted are two different runs")
     run_id = args.run or new_run_id()
     print(f"run {run_id}: {path_of(run_id)}")
-    names = args.scenario or list(SHORTENED if args.shortened else SCENARIOS)
-    records = asyncio.run(run(run_id, names, args.repeats, shortened=args.shortened))
+    names = args.scenario or list(SHORTENED if args.shortened or args.compacted else SCENARIOS)
+    records = asyncio.run(run(run_id, names, args.repeats, shortened=args.shortened, compacted=args.compacted))
     print()
     print(report(records))
     print()

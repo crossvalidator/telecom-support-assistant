@@ -38,9 +38,13 @@ KINDS = {
     "scenarios": ("the scenarios", 0.0),
     # The long scenarios, played against a worker with low size limits, so that old tool results reach the model as markers.
     "scenarios_shortened": ("the long scenarios, shortened", 0.0),
+    # The same scenarios, played against a worker with low limits for summaries, so that older turns reach the model as one.
+    "scenarios_compacted": ("the long scenarios, summarised", 0.0),
     "retrieval": ("the search, asked directly", 0.0),
     "retrieval_assistant": ("the search, through the assistant", 0.05),
     "judged_scenarios": ("the scenarios' rules, judged", 0.05),
+    "judged_scenarios_shortened": ("the long scenarios' rules, shortened, judged", 0.05),
+    "judged_scenarios_compacted": ("the long scenarios' rules, summarised, judged", 0.05),
     # Fifteen questions: this lets one of them go the other way.
     "judged_off_topic": ("off-topic questions, judged", 0.07),
 }
@@ -66,12 +70,12 @@ Score = tuple[int, int]
 
 def measures(kind: str, records: list[dict[str, Any]]) -> dict[str, Score]:
     """The scores of a run, each as (count, out of)."""
-    if kind in ("scenarios", "scenarios_shortened"):
+    if kind.startswith("scenarios"):
         completed = [row for row in records if row["outcome"] != "not_completed"]
         return {"passed": (sum(row["outcome"] == "passed" for row in completed), len(completed))}
-    if kind in ("judged_scenarios", "judged_off_topic"):
+    if kind.startswith("judged_"):
         verdicts = [verdict["verdict"] for row in records if not row["problem"] for verdict in row["verdicts"]]
-        return {"rules_kept" if kind == "judged_scenarios" else "said_not_covered": (verdicts.count("kept"), len(verdicts))}
+        return {"said_not_covered" if kind == "judged_off_topic" else "rules_kept": (verdicts.count("kept"), len(verdicts))}
     records = [row for row in records if not row.get("problem")]
     covered = [row for row in records if row["covered"]]
     others = [row for row in records if not row["covered"]]
@@ -89,6 +93,13 @@ def measures(kind: str, records: list[dict[str, Any]]) -> dict[str, Score]:
         "found_when_searched": (sum(bool(row["place"]) for row in searched), len(searched)),
         "first_when_searched": (sum(row["place"] == 1 for row in searched), len(searched)),
     }
+
+
+def kind_of_scenarios(played: list[dict[str, Any]]) -> str:
+    """Which baseline a run of the scenarios is held to, from how it was played."""
+    from . import run as runs
+
+    return f"scenarios_{runs.mode(played)}" if runs.mode(played) else "scenarios"
 
 
 def model_of(records: list[dict[str, Any]]) -> str | None:
@@ -158,28 +169,27 @@ def accept(run: str) -> list[str]:
     from .questions import NOT_COVERED, QUESTIONS
 
     everything = {question.text for question in QUESTIONS} | set(NOT_COVERED)
+    played = runs.read(run) if runs.path_of(run).exists() else []
+    # A run of the scenarios is of one kind: played with the usual limits, or with low ones for elision or for summaries.
+    scenarios = kind_of_scenarios(played)
     held = {
-        "scenarios": (runs.path_of(run), lambda rows: {row["scenario"] for row in rows} == set(SCENARIOS)),
-        "scenarios_shortened": (runs.path_of(run), lambda rows: {row["scenario"] for row in rows} == set(SHORTENED)),
+        scenarios: (runs.path_of(run), lambda rows: {row["scenario"] for row in rows} == set(SHORTENED if runs.mode(played) else SCENARIOS)),
         "retrieval": (retrieval.path_of(run), lambda rows: {row["question"] for row in rows} == everything),
         "retrieval_assistant": (retrieval.path_of(run, assistant=True), lambda rows: {row["question"] for row in rows} == everything),
     }
     judged = judge.read(run)
-    for kind, name in (("scenario", "judged_scenarios"), ("off_topic", "judged_off_topic")):
+    for kind, name in (("scenario", f"judged_{scenarios}"), ("off_topic", "judged_off_topic")):
         held[name] = (judge.path_of(run), lambda rows, kind=kind: judge.complete_set(run, rows, kind))
     sections, said = load(), []
     for kind, (file, whole) in held.items():
         if not file.exists():
             continue
         if kind.startswith("judged_"):
-            rows = [row for row in judged if row["kind"] == ("scenario" if kind == "judged_scenarios" else "off_topic")]
+            rows = [row for row in judged if row["kind"] == ("off_topic" if kind == "judged_off_topic" else "scenario")]
             if not rows:
                 continue
-        elif kind in ("scenarios", "scenarios_shortened"):
-            rows = runs.read(run)
-            # A run is of one kind or the other: played with low size limits, or not.
-            if any(row.get("shortened") for row in rows) != (kind == "scenarios_shortened"):
-                continue
+        elif kind.startswith("scenarios"):
+            rows = played
         else:
             rows = retrieval.read(run, assistant=kind == "retrieval_assistant")
         if not whole(rows):

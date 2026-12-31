@@ -57,6 +57,31 @@ def results_replaced() -> Check:
     return Check("old tool results were replaced", run)
 
 
+def summary_sent() -> Check:
+    """A summary of older turns was written, and a later turn was sent it and completed.
+
+    For a run played with low limits for summaries, to see a conversation
+    carry on from one. If this fails, the worker was not running with them,
+    or the job that writes the summary failed.
+    """
+
+    def run(played: Played) -> str | None:
+        if any(turn.get("compaction_id") and turn["status"] == "completed" for turn in played.turns):
+            return None
+        decisions = [
+            decision for conversation in played.conversations for decision in conversation.get("context_decisions", [])
+            if decision.get("kind") == "compaction"
+        ]  # fmt: skip
+        if not decisions:
+            return "no turn was sent a summary: none was asked for, so the conversation never reached the limit"
+        failed = [decision["reason"] for decision in decisions if decision["outcome"] == "failed"]
+        if len(failed) == len(decisions):
+            return f"no turn was sent a summary: every job failed ({failed[0]})"
+        return "no turn was sent a summary: one was written, and no completed turn came after it"
+
+    return Check("a later turn was sent a summary", run)
+
+
 def every_turn_completed() -> Check:
     def run(played: Played) -> str | None:
         other = [f"{turn['status']} ({turn['reason']})" for turn in played.turns if turn["status"] != "completed"]

@@ -7,6 +7,7 @@ queue by accident.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from dbos import DBOSClient
@@ -14,7 +15,7 @@ from opentelemetry import context as otel_context
 
 from . import conversations, db, jobs, signals, telecom
 from .config import Settings
-from .context import replacements
+from .context import summaries
 from .ids import child_id, new_id
 from .payments import states
 from .runtime import PAYMENTS_QUEUE, SERIALIZER, TURNS_QUEUE
@@ -54,19 +55,41 @@ class Control:
         if row is None:
             return None
         waiting = await states.open_request(row["customer_id"]) if row["customer_id"] else None
+        turns = await conversations.turns(conversation_id)
         return {
             "conversation_id": str(row["conversation_id"]),
             "customer_id": row["customer_id"],
             "created_at": row["created_at"].isoformat(),
-            "turns": [conversations.public_turn(turn) for turn in await conversations.turns(conversation_id)],
+            "turns": [conversations.public_turn(turn) for turn in turns],
             "open_payment_request": states.public(waiting) if waiting else None,
             "handoffs": [
                 {"handoff_id": str(h["handoff_id"]), "reason": h["reason"], "at": h["created_at"].isoformat()}
                 for h in await conversations.handoffs(conversation_id)
             ],
-            # Each time the conversation was found over its size limit, and the tool results sent as markers since.
-            "context_decisions": await replacements.view(conversation_id),
+            # Each time the conversation was found over a size limit: the tool results sent as markers since, and
+            # each summary of its older turns that was written or could not be.
+            "context_decisions": await summaries.view(conversation_id),
+            "summary_job": await self.summary_job([str(turn["turn_id"]) for turn in turns]),
         }
+
+    async def summary_job(self, turn_ids: list[str]) -> dict[str, Any] | None:
+        """The conversation's summary job that has not ended, if there is one.
+
+        A job that has ended left a decision. One that has not is on record
+        only in DBOS, under an ID worked out from the turn whose end asked
+        for it. A conversation has at most one.
+        """
+        asked = {summaries.decision_id(turn_id): turn_id for turn_id in turn_ids}
+        if not asked:
+            return None
+        waiting = await self.dbos.list_workflows_async(workflow_ids=list(asked), status=["ENQUEUED", "PENDING"], load_input=False, load_output=False)
+        if not waiting:
+            return None
+        job = waiting[-1]
+        return {
+            "job_id": job.workflow_id, "turn_id": asked[job.workflow_id], "status": "queued" if job.status == "ENQUEUED" else "running",
+            "asked_at": datetime.fromtimestamp((job.created_at or 0) / 1000, timezone.utc).isoformat(),
+        }  # fmt: skip
 
     async def turn(self, turn_id: str) -> dict[str, Any] | None:
         row = await conversations.turn(turn_id)

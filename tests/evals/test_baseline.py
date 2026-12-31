@@ -133,3 +133,41 @@ def test_a_run_played_shortened_has_a_baseline_of_its_own(files):
     assert fine and "did not play the whole set" in said
     keep(runs.path_of("half"), rows(names=("long-support",)))
     assert baseline.accept("half") == ["the long scenarios, shortened: not accepted, the run did not play the whole set"]
+
+
+def test_a_run_sent_summaries_has_baselines_of_its_own_for_its_checks_and_its_judged_rules(files):
+    from telco.evals import judge
+    from telco.scenarios import SHORTENED
+
+    def rows(failed=()):
+        return [
+            {**row, "compacted": True, "repeat": 1, "rules": ["customer_served"], "events": [], "requests": []}
+            for row in scenario_rows(failed=failed, names=SHORTENED)
+        ]
+
+    def judged(verdicts):
+        return [
+            {"kind": "scenario", "key": f"{name} #1", "problem": None, "model": "some:model", "commit": "abc", "judge": "a:judge",
+             "verdicts": [{"rule": "customer_served", "verdict": verdict}]}
+            for name, verdict in zip(SHORTENED, verdicts)
+        ]  # fmt: skip
+
+    keep(runs.path_of("full"), scenario_rows())
+    baseline.accept("full")
+    keep(runs.path_of("summed"), rows())
+    keep(judge.path_of("summed"), judged(["kept", "kept"]))
+    assert baseline.accept("summed") == [
+        "the long scenarios, summarised: scenarios that passed 2 of 2 (100%)",
+        "the long scenarios' rules, summarised, judged: rules kept 2 of 2 (100%)",
+    ]
+    held = baseline.load()
+    assert held["scenarios"]["run"] == "full" and "scenarios_shortened" not in held and "judged_scenarios" not in held
+    assert held["scenarios_compacted"]["passed"] == [2, 2] and held["judged_scenarios_compacted"]["rules_kept"] == [2, 2]
+
+    # Its checks and its judged rules are each held to their own bar.
+    said, fine = runs.against_the_baseline(rows(failed=("long-payment",)))
+    assert not fine and "the long scenarios, summarised" in said and "BELOW THE BASELINE." in said
+    said, fine = judge.against_the_baseline("summed", judged(["kept", "kept"]))
+    assert fine and "the long scenarios' rules, summarised, judged" in said and "At or above the baseline." in said
+    said, fine = judge.against_the_baseline("summed", judged(["kept", "broken"]))
+    assert not fine and "BELOW THE BASELINE." in said

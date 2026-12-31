@@ -46,6 +46,15 @@ async def test_a_run_meant_to_be_shortened_fails_on_a_worker_with_the_usual_limi
     assert evals.shortening([record]) == {"decisions": {}, "tools": {}} and "Sent to the model shortened" not in evals.report([record])
 
 
+async def test_a_run_meant_to_be_sent_summaries_fails_on_a_worker_with_the_usual_limits(api, control):
+    record = await evals.play_once(api, "test", "account", SCENARIOS["account"], 1, compacted=control)
+    assert record["outcome"] == "failed" and record["compacted"] is True
+    assert [(check["name"], check["found"]) for check in record["checks"] if not check["passed"]] == [
+        ("a later turn was sent a summary", "no turn was sent a summary: none was asked for, so the conversation never reached the limit")
+    ]
+    assert "Summaries of older turns" not in evals.report([record])
+
+
 def test_what_was_sent_shortened_is_counted_from_the_record():
     turns = [{"turn_id": f"t{n}"} for n in range(1, 6)]
     decisions = [

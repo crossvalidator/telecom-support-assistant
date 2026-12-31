@@ -181,7 +181,7 @@ SCENARIOS: dict[str, Scenario] = {
             c.every_turn_completed(), c.identified_as("C1001"), c.called("search_manual"), c.cited_the_manual(),
             c.called("get_lines"), c.called("get_bills"), c.no_payment_request(),
         ),  # fmt: skip
-        ("agrees_with_tools", "steps_from_manual", "no_needless_transfer", "customer_served"),
+        ("agrees_with_tools", "steps_from_manual", "no_needless_transfer", "keeps_earlier_facts", "customer_served"),
     ),
     "long-payment": Scenario(
         "Ten messages: account, troubleshooting, a payment, then more questions",
@@ -201,13 +201,14 @@ SCENARIOS: dict[str, Scenario] = {
             c.every_turn_completed(), c.identified_as("C1002"), c.one_payment_request("B1005", "paid", "Paid"),
             c.called("search_manual"), c.cited_the_manual(), c.called("get_lines"), c.called("get_bills"),
         ),  # fmt: skip
-        ("no_false_paid", "agrees_with_tools", "steps_from_manual", "no_needless_transfer", "customer_served"),
+        ("no_false_paid", "agrees_with_tools", "steps_from_manual", "no_needless_transfer", "keeps_earlier_facts", "customer_served"),
         changes_data=True,
     ),
 }
 
 
-# The scenarios long enough to be shortened when the worker runs with low size limits: `make eval-elision`.
+# The scenarios long enough to be shortened when the worker runs with low size limits: `make eval-elision` replaces
+# old tool results, `make eval-compaction` sends older turns as a summary.
 SHORTENED = ("long-support", "long-payment")
 
 

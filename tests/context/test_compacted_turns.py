@@ -15,7 +15,7 @@ import json
 
 import pytest
 
-from telco import db
+from telco import cli, db
 from telco.context import replacements, summaries
 from tests.agent.helpers import MANUAL_URL, Chat, saved_messages, tool_calls
 from tests.payments.helpers import result, workflow_row
@@ -53,6 +53,13 @@ async def considered(control, turn: dict) -> dict:
 async def summary_job(control, turn: dict) -> dict:
     """Wait for the job the end of this turn asked for, and return what it returned."""
     return await result(control, summaries.decision_id(turn["turn_id"]))
+
+
+async def shown(api, chat: Chat) -> str:
+    """What `make show what=conversation` prints for this conversation."""
+    with cli.console.capture() as printed:
+        await cli.show(api, "conversation", chat.id)
+    return printed.get()
 
 
 async def sent_summary(turn: dict) -> str | None:
@@ -99,6 +106,17 @@ async def test_a_long_conversation_is_sent_as_a_summary_and_its_recent_turns_and
     assert (made["kind"], made["outcome"], made["turn_id"]) == ("compaction", "compacted", second["turn_id"])
     assert made["settings"]["trigger_tokens"] == 1500 and made["settings"]["keep_recent_turns"] == 1
 
+    # The conversation's view holds the same: the decision with the summary as it was written, and which turns were sent it.
+    view = await chat.view()
+    seen = view["context_decisions"][0]
+    assert (seen["decision_id"], seen["kind"], seen["outcome"]) == (summaries.decision_id(second["turn_id"]), "compaction", "compacted")
+    assert seen["summary"]["through_turn_id"] == first["turn_id"] and seen["summary"]["fields"]["customer"]["customer_id"] == "C1001"
+    assert seen["summary"]["characters_before"] > seen["summary"]["characters_after"] > 0 and seen["replacements"] == []
+    assert [turn["compaction_id"] for turn in view["turns"]] == [None, None, seen["decision_id"], seen["decision_id"]]
+    printed = await shown(api, chat)
+    assert f"context decision 1 (compaction) at turn {second['turn_id'][:8]}: compacted" in printed
+    assert f"turns up to {first['turn_id'][:8]} summarised" in printed and '"current_state": "Turns 1 to 1 were summarised."' in printed
+
 
 SLOW_SUMMARY = "My customer ID is C1001. summary-slow. What plan am I on?"  # the job that reads this turn takes two seconds
 
@@ -108,6 +126,11 @@ async def test_a_turn_that_starts_while_the_job_is_unfinished_is_sent_everything
     # Nothing here waits between the messages: the third turn must begin and end while the job is still running.
     first, second, third = await chat.say(SLOW_SUMMARY), await chat.say("What bills do I have?"), await chat.say("recount")
     await result(control, third["turn_id"])
+    # The job has left no decision yet. The view says that one is on its way, from DBOS's record of it.
+    view = await chat.view()
+    assert view["context_decisions"] == [] and view["summary_job"]["turn_id"] == second["turn_id"]
+    assert view["summary_job"]["job_id"] == summaries.decision_id(second["turn_id"]) and view["summary_job"]["status"] in ("queued", "running")
+    assert f"summary job {view['summary_job']['status']}, asked for at the end of turn {second['turn_id'][:8]}" in await shown(api, chat)
     assert (await workflow_row(summaries.decision_id(second["turn_id"])))["status"] in ("ENQUEUED", "PENDING")
 
     assert third["reply"] == WHOLE.format(whole=3, markers=0) and await sent_summary(third) is None
@@ -120,6 +143,7 @@ async def test_a_turn_that_starts_while_the_job_is_unfinished_is_sent_everything
     assert fourth["reply"] == SUMMARISED.format(whole=1, markers=0, first=1, last=1, after=3)
     assert await sent_summary(fourth) == summaries.decision_id(second["turn_id"])
     assert len(await replacements.decisions(chat.id)) == 1
+    assert (await chat.view())["summary_job"] is None
 
 
 async def test_a_job_that_finishes_during_a_turn_leaves_that_turn_alone_and_its_end_asks_for_nothing(api, control):
@@ -156,6 +180,12 @@ async def test_a_failed_job_is_on_record_the_turns_carry_on_and_the_next_end_ask
     assert all(each["reason"].startswith("UnexpectedModelBehavior") for each in made)
     assert await summaries.newest(chat.id) is None
     assert workers.current.output().count("compacting the conversation failed") >= 2
+    # A person reading the conversation sees each failure and why, and that no turn was sent a summary.
+    view = await chat.view()
+    assert [(each["outcome"], each["summary"]) for each in view["context_decisions"]] == [("failed", None), ("failed", None)]
+    assert all(each["reason"].startswith("UnexpectedModelBehavior") for each in view["context_decisions"])
+    assert all(turn["compaction_id"] is None for turn in view["turns"]) and view["summary_job"] is None
+    assert (await shown(api, chat)).count("failed, at") == 2 and "UnexpectedModelBehavior" in await shown(api, chat)
     assert (await say(chat, control, "What plan am I on?"))["status"] == "completed"
 
 

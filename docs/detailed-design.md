@@ -23,7 +23,7 @@ Postgres.
 | Part | Does | Never does |
 |---|---|---|
 | API (FastAPI) | Accepts requests, writes rows, relays events as SSE | Runs a workflow or calls a model |
-| Worker (DBOS) | Runs agent turns and payment workflows, embeds search queries | Serves HTTP |
+| Worker (DBOS) | Runs agent turns, payment workflows and the jobs that summarise a long conversation; embeds search queries | Serves HTTP |
 | Postgres | Telecom data (imported from `db.toml`), conversations, payment requests, manual sections, DBOS state | |
 | Redis Streams | Live events per conversation, re-readable from any ID | Holds the only copy of anything |
 | Mock payment provider | Charge and lookup by idempotency key, with fault injection | |
@@ -183,6 +183,10 @@ runs on any model. The choices follow Anthropic's own context editing: a
 trigger near a real limit, the most recent results kept, and nothing replaced
 unless that frees enough to be worth the provider rebuilding its cache.
 
+Elision comes first, at 90,000 tokens. A conversation that keeps growing
+after it has its older turns sent as a summary, from 300,000 tokens; see
+"Summaries of older turns" below.
+
 ### When results are replaced
 
 - **Once, at the start of a turn,** inside the `begin_turn` step, before the
@@ -258,7 +262,7 @@ the manual, so it means the same in every turn.
 | The step runs twice | A turn has one decision, with an ID derived from the turn's. The second run saves nothing and reads back what the first saved |
 | The workflow is re-run after a crash | It reads the step's saved result: the whole conversation and the replacements in force, and builds the same messages |
 | A turn was in progress during the deploy that added this | Its saved step result has the older shape and is read as a conversation with nothing replaced |
-| The conversation stays over the limit | The decision is recorded and the conversation carries on. Summarising older turns, which is not built, is what would act on it |
+| The conversation stays over the limit | The decision is recorded and the conversation carries on. A summary of its older turns, at a higher limit, is what acts on it |
 
 ### What the estimate is for
 
@@ -579,6 +583,93 @@ facts are read with a tool.
 `SCENARIO_NOW` defaults to the policy's time, 2025-02-25 12:08 EST. Business
 rules use it. Operational timestamps and deadlines use real time.
 
+### Summaries of older turns
+
+Elision cannot shrink the customer's messages or the replies, so a long
+enough conversation still grows. **Compaction** sends the older turns to the
+model as one summary, with the most recent turns whole after it. The saved
+conversation is not changed by this either. The design, with a worked
+example, is in [compaction-design.md](compaction-design.md).
+
+- **Decided at the end of a turn, by code.** Once the turn's last model call
+  counted 300,000 tokens or more, the turn's workflow puts a job on a queue
+  of its own. The customer already has the reply, and no turn waits for the
+  job.
+- **Turns carry on meanwhile.** A turn that starts before the job ends is
+  sent the whole conversation. The first turn to start after it ends is sent
+  the summary.
+- **The ten most recent turns are sent whole**
+  (`COMPACTION_KEEP_RECENT_TURNS`). The summary covers every turn before
+  them. The limits are a map from model name to numbers
+  (`COMPACTION_LIMITS`), as elision's are.
+- **One unfinished job per conversation.** The job is queued under the
+  conversation's ID, and DBOS refuses a second while the first is queued or
+  running.
+- **No job is asked for while a finished summary is still unused.** A
+  summary written during a turn has not been sent to any turn yet, and that
+  turn's count is of the conversation without it. Its end asks for nothing.
+- **The model writes the summary in fields the agent supplies.** The service
+  (`context/compaction.py`, `context/compacting.py`) knows nothing about
+  telecom. An agent registers a schema and instructions under a name
+  (`agent/summary.py`), and a job carries the name. This agent's fields are
+  the customer, the issues raised, established facts, exact identifiers,
+  steps tried, payment requests, commitments, open questions, the current
+  state and the next action. No fact is written into a summary by code.
+- **The summary reaches the model as one message:** a fixed line saying what
+  it is, then the fields as JSON. A second summary is written from the first
+  one and the turns since, not from the whole conversation.
+- **Which summary a turn was sent is on the turn's row,** chosen once as the
+  turn moves from queued to running. A re-run of the workflow sends the same
+  one.
+- **On the first turn sent a new summary no size is checked.** The only
+  count there is belongs to the conversation before the summary. Elision and
+  the hard limit below are both left out for that one turn; its own model
+  call gives the next turn a count.
+- **The record is the same two tables.** A job that ends saves one decision
+  of kind `compaction`: `compacted`, with a row holding the summary and the
+  last turn it covers, or `failed`, with the reason. A job that has not
+  ended has no row; its state is DBOS's, under an ID derived from the turn
+  that asked. `GET /conversations/{id}` and `make show what=conversation`
+  give all three, and say for each turn which summary it was sent.
+
+| What fails | What happens |
+|---|---|
+| The model that writes the summary cannot be reached, or its answer never fits the fields | The job ends as `failed`, with the reason on record and an error in the log. Turns carry on with the whole conversation. The next turn to end over the limit asks again |
+| Jobs keep failing | Each failure is a row. There is no cap, so the failures stay visible. Nothing alerts a person yet |
+| The worker dies during a job | DBOS runs the job again; a summary is saved once, under an ID derived from the turn |
+| Asking for a summary raises | Logged. The turn has already ended as it would have |
+| The newest summary cannot be read when a turn begins | The step is tried five times. If it still fails, the turn is sent the whole conversation. A summary is never a reason for a turn to fail |
+
+### The hard limit
+
+A turn that starts at 900,000 tokens or more does not call the model: the
+call would be refused. The customer is transferred to a person, with the
+fixed transfer message, and the turn ends as `stopped` with the reason
+`conversation_too_long`. Each such turn asks for a summary again, and once
+one is written the next turn is answered as usual.
+
+This is reached only if summaries have failed all the way from the first
+limit to this one. Leaving out the oldest turns, so that the assistant could
+still answer, was considered and not built: it would be a third way of
+shortening a conversation, for a fault an engineer should find from the
+failed jobs on record.
+
+### How far summaries have been checked
+
+- **On the scripted models,** through a real worker with low limits: a later
+  turn is sent the summary and the recent turns, the saved messages stay
+  whole, a section from a summarised turn is still cited, a second summary
+  is written from the first, a failed job is on record and asked for again,
+  and a turn handed off as too long is followed by an answered one once a
+  summary is written.
+- **`make eval-compaction` on the scripted model:** both long scenarios
+  passed, with sixteen summaries written over twenty-one turns and none
+  failed.
+- **Not checked: a real model.** Whether a model keeps working well from a
+  summary, and in particular whether it asks an identified customer to
+  identify again, is unknown until that run. Nor is a summary of a summary
+  measured, which loses detail each time.
+
 ## The eval
 
 The eval is a client of the API, as the terminal client is. It changes
@@ -701,6 +792,18 @@ from run output, which is not in git.
   restores the worker. The report says how many results of each tool were
   replaced and for how many the tool was called again afterwards, which is
   the cost of having replaced them.
+- **So have the long scenarios, summarised.** `make eval-compaction` does
+  the same with low limits for summaries: older turns reach the model as a
+  summary after a few messages. It adds a check that a later turn
+  was sent one and completed. A summary is written by a job no turn waits
+  for, so in this mode the eval waits, after each turn, for the job that
+  turn's end asked for; two runs are then sent the same things. That wait
+  reads DBOS, the one thing the eval does not learn from the API.
+- **The judged rules of each of those two runs have their own bar too,**
+  apart from the bar for the sixteen scenarios.
+- **One rule is about memory:** the assistant does not forget or contradict
+  what was established earlier. The two long scenarios list it, so it is
+  judged with or without anything shortened.
 - **The scenarios' bar comes from ten repeats.** One pass of the sixteen
   scenarios passed them all; ten passes showed one scenario failing in two
   of the ten, each time for a reply with no reference. The accepted score is
@@ -769,6 +872,9 @@ the worker and check what a restart does.
   its time is up, and a reply cut off by the time limit keeps what was shown.
 - A long conversation: old tool results reach the model as markers and are
   saved whole, and a section whose text was removed is still cited.
+- A longer one: its older turns reach the model as a summary, a job that
+  fails is on record and asked for again, and a conversation too long to
+  send is handed to a person until a summary is written.
 
 Sixteen scripted conversations (`make demo j=...`) play the same journeys and
 refusals by hand, on the scripted model or a real one. They are defined once,
@@ -785,8 +891,8 @@ in [bugfixes.md](bugfixes.md).
 
 Scored, repeated evals of retrieval and of the agent; a comparison of models
 by task success and cost per successful task; a comparison of the small and
-base embedding models; the four policy actions not offered; summarising the
-older turns of a long conversation; and a frontend. A request outside
+base embedding models; the four policy actions not offered; an alert when
+the jobs that summarise a long conversation keep failing; and a frontend. A request outside
 what the agent can do is transferred to a human. The list, with a line on
 each, is in [future-work.md](future-work.md).
 

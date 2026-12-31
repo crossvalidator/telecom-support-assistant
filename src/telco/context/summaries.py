@@ -24,6 +24,7 @@ from psycopg.types.json import Jsonb
 
 from .. import db
 from ..ids import child_id
+from . import replacements
 from .compaction import COMPACTED, FAILED
 from .replacements import COMPACTION, decide
 
@@ -89,3 +90,22 @@ async def get(decision: str | None) -> dict[str, Any] | None:
     if decision is None:
         return None
     return await db.query_one(f"SELECT {_COLUMNS} {_FROM} WHERE r.decision_id = %s AND r.kind = %s", (decision, COMPACTION))
+
+
+async def view(conversation_id: str) -> list[dict[str, Any]]:
+    """Every decision taken in a conversation, of either kind, oldest first, as plain data for a reader outside this process.
+
+    As ``replacements.view`` gives them, and each with a ``summary``: for a
+    decision that wrote one, the last turn it covers, its fields as the model
+    wrote them, and the size of what it read and wrote. ``None`` for any
+    other decision.
+    """
+    written = {row["decision_id"]: row for row in await db.query(f"SELECT {_COLUMNS} {_FROM} WHERE r.conversation_id = %s AND r.kind = %s", (conversation_id, COMPACTION))}
+    decisions = await replacements.view(conversation_id)
+    for decision in decisions:
+        row = written.get(decision["decision_id"])
+        decision["summary"] = row and {
+            "through_turn_id": row["through_turn_id"], "version": row["version"], "fields": row["summary"],
+            "characters_before": row["characters_before"], "characters_after": row["characters_after"],
+        }  # fmt: skip
+    return decisions

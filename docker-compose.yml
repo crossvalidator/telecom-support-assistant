@@ -82,6 +82,8 @@ services:
       # unset, the defaults in config.py apply. Set them low to see a short conversation shortened.
       ELISION_LIMITS:
       ELISION_KEEP_RECENT_RESULTS:
+      COMPACTION_LIMITS:
+      COMPACTION_KEEP_RECENT_TURNS:
       # The scripted model takes this long over a message containing "slow" or "drip". For trying an interrupt.
       FAKE_SLOW_SECONDS: ${FAKE_SLOW_SECONDS:-0}
       LOGFIRE_TOKEN: ${LOGFIRE_TOKEN:-}

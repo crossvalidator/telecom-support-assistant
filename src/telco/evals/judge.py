@@ -41,7 +41,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ValidationError
 
 from ..config import settings
-from ..scenarios import SCENARIOS
+from ..scenarios import SCENARIOS, SHORTENED
 from . import baseline
 from . import retrieval
 from . import run as runs
@@ -306,7 +306,8 @@ def complete_set(run: str, records: list[dict[str, Any]], kind: str) -> bool:
     judged = {row["key"] for row in records if row["kind"] == kind and not row["problem"]}
     wanted = {item["key"] for item in to_judge(run) if item["kind"] == kind}
     if kind == "scenario":
-        return judged == wanted and {item.split(" #")[0] for item in wanted} == set(SCENARIOS)
+        # A run played with low limits, for elision or for summaries, plays the long scenarios only.
+        return judged == wanted and {item.split(" #")[0] for item in wanted} == set(SHORTENED if runs.mode(_played(run)) else SCENARIOS)
     from .questions import NOT_COVERED
 
     return judged == wanted == set(NOT_COVERED)
@@ -353,9 +354,13 @@ def report(records: list[dict[str, Any]]) -> str:
     return "\n".join(lines).rstrip()
 
 
+def _played(run: str) -> list[dict[str, Any]]:
+    return runs.read(run) if runs.path_of(run).exists() else []
+
+
 def against_the_baseline(run: str, records: list[dict[str, Any]]) -> tuple[str, bool]:
     said, fine = [], True
-    for kind, name in (("scenario", "judged_scenarios"), ("off_topic", "judged_off_topic")):
+    for kind, name in (("scenario", f"judged_{baseline.kind_of_scenarios(_played(run))}"), ("off_topic", "judged_off_topic")):
         mine = [row for row in records if row["kind"] == kind]
         if mine:
             text, ok = baseline.compare(name, mine, complete=complete_set(run, records, kind))

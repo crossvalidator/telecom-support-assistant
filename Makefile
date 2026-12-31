@@ -1,4 +1,4 @@
-.PHONY: up down test reset ingest search chat demo eval eval-elision eval-report eval-retrieval eval-retrieval-assistant eval-judge eval-accept show fault psql logs kill-worker start-worker
+.PHONY: up down test reset ingest search chat demo eval eval-elision eval-compaction eval-report eval-retrieval eval-retrieval-assistant eval-judge eval-accept show fault psql logs kill-worker start-worker
 
 up:        ## build the image and start everything: Postgres, Redis, the mock payment provider, the worker, the API
 	@docker compose up -d --build --wait postgres redis provider worker api || { \
@@ -38,6 +38,16 @@ eval-elision: ## play the two long scenarios with the conversation shortened aft
 	@ELISION_LIMITS='$(ELISION_EVAL_LIMITS)' ELISION_KEEP_RECENT_RESULTS=1 docker compose up -d --wait worker api
 	@EVAL_COMMIT=$$(git describe --always --dirty 2>/dev/null) docker compose --profile eval run --rm --no-deps eval python -m telco.evals.run --shortened $(if $(n),--repeats $(n)) $(if $(run),--run $(run)); status=$$?; \
 	  env -u ELISION_LIMITS -u ELISION_KEEP_RECENT_RESULTS docker compose up -d --wait worker api; exit $$status
+
+# The limits `make eval-compaction` gives the worker: a summary is asked for after a few messages, and the two most
+# recent turns are sent whole. Elision keeps its usual limit, far above this, so it plays no part.
+COMPACTION_EVAL_LIMITS ?= {"default": {"trigger_tokens": 8000, "handoff_tokens": 900000}}
+COMPACTION_EVAL_KEEP_TURNS ?= 2
+
+eval-compaction: ## play the two long scenarios with their older turns sent to the model as a summary: restarts the worker with low limits, and with the usual ones when done. make eval-compaction n=10 ; continue a run: run=<id>. Resets the data, and costs money with a real model set
+	@COMPACTION_LIMITS='$(COMPACTION_EVAL_LIMITS)' COMPACTION_KEEP_RECENT_TURNS=$(COMPACTION_EVAL_KEEP_TURNS) docker compose up -d --wait worker api
+	@EVAL_COMMIT=$$(git describe --always --dirty 2>/dev/null) docker compose --profile eval run --rm --no-deps eval python -m telco.evals.run --compacted $(if $(n),--repeats $(n)) $(if $(run),--run $(run)); status=$$?; \
+	  env -u COMPACTION_LIMITS -u COMPACTION_KEEP_RECENT_TURNS docker compose up -d --wait worker api; exit $$status
 
 eval-report: ## show a run again, or beside an earlier one: make eval-report run=<id> than=<earlier id>
 	@docker compose --profile eval run --rm --no-deps eval python -m telco.evals.run report $(run) $(than)

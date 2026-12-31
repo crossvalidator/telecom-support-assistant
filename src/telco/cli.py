@@ -465,25 +465,38 @@ async def show(api: httpx.AsyncClient, what: str, id: str) -> None:
             sys.exit(f"no such conversation: {id}")
         view = found.json()
         console.print(f"conversation {view['conversation_id']}   customer {view['customer_id'] or '(not identified)'}")
-        table = Table("turn", "origin", "status", "calls", "text", "reply")
+        decisions = view.get("context_decisions", [])
+        number = {decision.get("decision_id"): decision["number"] for decision in decisions}
+        # "sent": which summary the turn was sent in place of its older turns, by the number of the decision that wrote it.
+        table = Table("turn", "origin", "status", "calls", "sent", "text", "reply")
         for turn in view["turns"]:
             usage = turn["usage"] or {}
             calls = f"{usage.get('model_calls', '-')} model, {usage.get('tool_calls', '-')} tool"
+            sent = f"summary {number.get(turn['compaction_id'], '?')}" if turn.get("compaction_id") else ""
             table.add_row(turn["turn_id"][:8], turn["origin"], turn["status"] + (f" ({turn['reason']})" if turn["reason"] else ""),
-                          calls, escape(turn["text"][:60]), escape((turn["reply"] or "")[:80]))  # fmt: skip
+                          calls, sent, escape(turn["text"][:60]), escape((turn["reply"] or "")[:80]))  # fmt: skip
         console.print(table)
         if view["open_payment_request"]:
             request = view["open_payment_request"]
             console.print(f"open payment request {request['request_id']}: {request['status']}, bill {request['bill_id']}")
         for handoff in view["handoffs"]:
             console.print(f"handoff {handoff['handoff_id'][:8]}: {escape(handoff['reason'])}")
-        for decision in view.get("context_decisions", []):
+        for decision in decisions:
             replaced = ", ".join(f"{one['tool']} ({one['characters_before']:,} to {one['characters_after']:,} characters)" for one in decision["replacements"])
+            summary = decision.get("summary")
             console.print(
                 f"context decision {decision['number']} ({decision.get('kind', 'elision')}) at turn {decision['turn_id'][:8]}: "
                 f"{decision['outcome'].replace('_', ' ')}, "
                 f"at {decision['tokens_at_trigger']:,} tokens" + (f"; sent as markers: {replaced}" if replaced else "")
+                + (f"; {escape(decision['reason'])}" if decision.get("reason") else "")
+                + (f"; turns up to {summary['through_turn_id'][:8]} summarised, {summary['characters_before']:,} to {summary['characters_after']:,} characters" if summary else ""),
+                soft_wrap=True,
             )
+            if summary:
+                console.print(escape(json.dumps(summary["fields"], indent=2, ensure_ascii=False)), style="dim", soft_wrap=True)
+        job = view.get("summary_job")
+        if job:
+            console.print(f"summary job {job['status']}, asked for at the end of turn {job['turn_id'][:8]}: no decision yet")
     else:
         found = await api.get(f"/payment-requests/{id}")
         if found.status_code != 200:

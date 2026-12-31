@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 import httpx
 
@@ -24,8 +24,9 @@ class NotCompleted(Exception):
 
 
 class Player:
-    def __init__(self, api: httpx.AsyncClient, step_seconds: float) -> None:
-        self.api, self.step_seconds = api, step_seconds
+    def __init__(self, api: httpx.AsyncClient, step_seconds: float, after_turn: Callable[[str], Awaitable[None]] | None = None) -> None:
+        """``after_turn`` is awaited with a turn's ID each time one ends, before the customer's next step."""
+        self.api, self.step_seconds, self.after_turn = api, step_seconds, after_turn
         self.conversation_ids: list[str] = []
         self.request_ids: list[str] = []
         self.events: list[dict[str, Any]] = []
@@ -88,6 +89,16 @@ class Player:
             return event["type"] == "turn_end" and event["workflow_id"] == turn_id
 
         await self.follow(ended, "the end of the turn")
+        await self.turn_ended(turn_id)
+
+    async def turn_ended(self, turn_id: str) -> None:
+        if self.after_turn is None:
+            return
+        try:
+            async with asyncio.timeout(self.step_seconds):
+                await self.after_turn(turn_id)
+        except TimeoutError:
+            raise NotCompleted(f"what follows the end of a turn did not finish within {self.step_seconds:g} seconds") from None
 
     async def fault(self, setting: str) -> None:
         await cli.fault(setting.split(), quiet=True)
@@ -115,6 +126,7 @@ class Player:
         else:
             # The payment workflow reports the outcome, then gives the assistant a turn to explain it.
             await self.follow(lambda e: e["type"] == "turn_end" and e["data"].get("origin") == "system", "the assistant's turn after the payment")
+            await self.turn_ended(self.events[-1]["workflow_id"])
 
     # ------------------------------------------------------------ what was recorded
 
